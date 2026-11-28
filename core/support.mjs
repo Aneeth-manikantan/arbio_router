@@ -1,0 +1,232 @@
+// Support skills: first-line answers for guests, grounded in the flat's own data.
+// Each answer cites its sources. Works offline (intent playbooks) and upgrades to the LLM when .env is set.
+import { factsFor } from './facts.mjs';
+import { SUPPORT_ANSWER } from './prompts.mjs';
+import { structured, llmAvailable } from './llm.mjs';
+
+const lc = (s) => (s || '').toLowerCase();
+
+/** Everything a support agent may use for this flat, newest-wins ordering, each with an id. */
+export function gatherSources(world, facts, unitId, at) {
+  const u = world.resolveUnit(unitId);
+  if (!u) return [];
+  const src = [];
+  const push = (id, kind, text, date) => text && src.push({ id, kind, text: String(text).replace(/\s+/g, ' ').trim(), date });
+  push('unit.wifi', 'unit', u.wifi && `Wifi network "${u.wifi.ssid}", password "${u.wifi.password}". Router: ${u.wifi.routerLocation}. ${u.wifi.instructions || ''}`);
+  push('unit.heating', 'unit', `Heating: ${u.technical.heating}. Hot water: ${u.technical.boiler || '—'}. Fuses: ${u.technical.electrical || '—'}`);
+  for (const a of u.amenities) push(`amenity.${a.name}`, 'unit', `${a.name}: ${a.status}${a.isOnDemand ? ' (on request)' : ''}${a.location ? `, ${a.location}` : ''}${a.statusNote ? ` — ${a.statusNote}` : ''}${a.instructions?.length ? ` — ${a.instructions.join(' ')}` : ''}`);
+  for (const other of world.unitsByBuilding.get(u.buildingId) || []) {
+    if (other.resourceId === unitId) continue;
+    for (const a of (other.equipmentAndAmenities || []).filter((x) => x.isOnDemand && x.status === 'operational')) push(`building.${a.resourceId}`, 'building', `${a.name}: available on request from Arbio's storage in this building — brought to the flat before arrival.`);
+  }
+  for (const f of u.unit.operationalInfo?.faqs || []) push(`faq.${f.title}`, 'unit', `${f.title}: ${f.description}`);
+  for (const n of u.notes) push(`notes.${n.layer}`, 'notes', n.text);
+  if (u.houseRules) push('houseRules', 'property', `Check-out ${u.houseRules.checkOutTime}. ${(u.houseRules.checkOutInstructions || []).join(' ')} ${u.houseRules.garbageDisposal || ''}`);
+  if (u.parking) push('parking', 'property', u.parking.instructions);
+  push('checkIn', 'unit', u.checkInSteps.map((s) => `${s.order}. ${s.accessPoint}: ${(s.accessMethods || []).map((m) => m.instructions).join(' / ')}`).join(' '));
+  for (const k of world.knowledgeForUnit(unitId).filter((k) => k.aiEligible !== false)) push(k.resourceId, 'knowledge', `${k.latestRevision.title}: ${k.latestRevision.bodyMarkdown}`, k.latestRevision.createdAt.slice(0, 10));
+  for (const j of (world.jobsByUnit.get(unitId) || []).filter((j) => j.department === 'maintenance' && j.finishedAt)) push(`job.${j.jobId}`, 'repair', `${j.name}: ${j.notes || ''}`, j.finishedAt.slice(0, 10));
+  for (const f of factsFor(world, facts, { unitId, at })) push(f.id, 'fact', f.text);
+  return src;
+}
+
+// ---------------- offline playbooks ----------------
+// Each: match(question) → answer(sources, ctx) → { canAnswer, answer, sourceIds, outdatedSources?, actions? }
+const find = (src, pred) => src.find(pred);
+const PLAYBOOKS = [
+  {
+    intent: 'amenity_question',
+    match: /(does|do|is there|has).*(washing machine|dryer|dishwasher|iron|hair ?dryer|coffee|nespresso|bathtub|desk|monitor|air ?con)/i,
+    answer: (src, q) => {
+      const item = q.match(/washing machine|dryer|dishwasher|iron|hair ?dryer|coffee|nespresso|bathtub|desk|monitor|air ?con/i)[0].toLowerCase();
+      const a = src.find((s) => s.id.startsWith('amenity.') && s.text.toLowerCase().includes(item.replace(/ +/g, ' ')));
+      if (!a) return { canAnswer: true, answer: `There is no ${item} in this flat.`, sourceIds: ['unit.amenities'] };
+      const broken = /out_of_order|maintenance|not_available|to_be_replaced/.test(a.text);
+      return { canAnswer: true, answer: broken ? `There is a ${item}, but it is out of order right now (${a.text.split('—')[1]?.trim() || 'repair pending'}). We'll tell you the nearest alternative.` : `Yes — ${a.text}`, sourceIds: [a.id] };
+    },
+  },
+  {
+    intent: 'wifi',
+    match: /wi-?fi|wlan|internet|password|router|network/i,
+    answer: (src) => {
+      const wifi = find(src, (s) => s.id === 'unit.wifi');
+      const router = [...src].reverse().find((s) => s.kind === 'repair' && /router|modem/i.test(s.text));
+      const kb = find(src, (s) => s.kind === 'knowledge' && /internet|wlan|wifi/i.test(s.text));
+      const outdated = kb && router && router.date > kb.date ? [kb.id] : [];
+      if (!wifi) return null;
+      const model = router?.text.match(/replaced by (?:a |an )?([^.]+?)(?:\.|$)/i)?.[1]?.trim();
+      return {
+        canAnswer: true,
+        answer: `${wifi.text}${model ? ` The router is a ${model}.` : ''} If it is down: unplug the router for 30 seconds and wait 5 minutes. If the internet light stays off, tell us — we check the line with the provider.`,
+        sourceIds: ['unit.wifi', router?.id].filter(Boolean),
+        outdatedSources: outdated,
+      };
+    },
+  },
+  {
+    intent: 'checkout_time',
+    match: /check-?out (time|is)|what time.*(leave|check.?out)|when.*check.?out/i,
+    answer: (src) => { const h = find(src, (s) => s.id === 'houseRules'); return h && { canAnswer: true, answer: h.text, sourceIds: ['houseRules'] }; },
+  },
+  {
+    intent: 'late_arrival',
+    match: /late arrival|arrive (late|around (2[2-3]|0[0-2])|at (2[2-3]|0[0-2]))|arriveremo verso l'una|ritardo|delayed|verspät/i,
+    answer: (src) => { const c = find(src, (s) => s.id === 'checkIn'); return c && { canAnswer: true, answer: `Late arrival is no problem — check-in is self check-in, any time. Steps: ${c.text}. The night line is staffed if anything does not work.`, sourceIds: ['checkIn'] }; },
+  },
+  {
+    intent: 'parking',
+    match: /parking|garage|park the car|parcheggi|parken|remote/i,
+    answer: (src) => {
+      const p = find(src, (s) => s.id === 'parking');
+      const g = find(src, (s) => s.kind === 'knowledge' && /garage/i.test(s.text));
+      if (!p && !g) return { canAnswer: false, missing: 'No parking information for this building', answer: '', sourceIds: [] };
+      return { canAnswer: true, answer: [p?.text, g?.text.replace(/^[^:]+:\s*/, '')].filter(Boolean).join(' '), sourceIds: [p?.id, g?.id].filter(Boolean) };
+    },
+  },
+  {
+    intent: 'keys',
+    match: /get the keys|how do we (get in|enter)|key pickup|schlüssel|chiavi|check-?in (work|instructions)/i,
+    answer: (src) => {
+      const c = find(src, (s) => s.id === 'checkIn');
+      const k = find(src, (s) => s.kind === 'knowledge' && /keys? (are|is) (in|at)|pickup code|locker|key ?box/i.test(s.text));
+      return { canAnswer: true, answer: `${k ? k.text.replace(/^[^:]+:\s*/, '').slice(0, 250) : 'It is self check-in, any time from check-in time.'} Your personal codes and the step-by-step guide arrive automatically two days before arrival.${c && !k ? ` Steps: ${c.text.replace(/\d{4,}#?/g, '••••')}` : ''}`, sourceIds: [k?.id, c?.id].filter(Boolean) };
+    },
+  },
+  {
+    intent: 'luggage',
+    match: /luggage|bags|gepäck|suitcase.*(leave|store)|leave our bags/i,
+    answer: (src) => {
+      const k = find(src, (s) => s.kind === 'knowledge' && /luggage/i.test(s.text));
+      if (k) return { canAnswer: true, answer: k.text.replace(/^[^:]+:\s*/, ''), sourceIds: [k.id] };
+      return { canAnswer: true, answer: 'We cannot promise a bag drop yet: the flat is cleaned on the arrival day. As soon as the cleaner finishes you get an automatic message that you can come in early. Until then the luggage lockers at the main station are the safest option.', sourceIds: ['HOW_WE_WORK#2'] };
+    },
+  },
+  {
+    intent: 'shops',
+    match: /supermarket|shop|groceries|sunday|sonntag|einkaufen/i,
+    answer: (src) => { const k = find(src, (s) => s.kind === 'knowledge' && /sunday|sonntag/i.test(s.text)); return k && { canAnswer: true, answer: k.text.replace(/^[^:]+:\s*/, ''), sourceIds: [k.id] }; },
+  },
+  {
+    intent: 'boiler_reset',
+    match: /f\.?28|boiler.*(error|reset)|gastherme/i,
+    answer: (src) => { const k = find(src, (s) => s.kind === 'knowledge' && /F\.28/i.test(s.text)); return k && { canAnswer: true, answer: k.text.replace(/^[^:]+:\s*/, ''), sourceIds: [k.id] }; },
+  },
+  {
+    intent: 'hot_water_slow',
+    match: /water (is )?(cold|takes)|warm water|hot water takes/i,
+    answer: (src) => { const f = find(src, (s) => s.kind === 'unit' && /hot water takes long|takes about 1 minute/i.test(s.text)) || find(src, (s) => s.kind === 'knowledge' && /takes about 1 minute/i.test(s.text)); return f && { canAnswer: true, answer: 'In this building the pipes are long — let the hot water run for about one minute. If it is still cold after 5 minutes, tell us and we check right away.', sourceIds: [f.id] }; },
+  },
+  {
+    intent: 'keypad',
+    match: /keypad|blinks red|code (does not|doesn't) work|door (does not|won't) open/i,
+    answer: (src) => {
+      const k = find(src, (s) => s.kind === 'knowledge' && /keypad/i.test(s.text));
+      const backup = src.map((s) => s.text).join(' ').match(/[Bb]ackup key ?box[^.]*\.?/)?.[0];
+      return { canAnswer: true, answer: `${k ? k.text.replace(/^[^:]+:\s*/, '').slice(0, 220) : 'If the keypad blinks red the lock is not reached.'} ${backup ? `Backup: ${backup}` : ''} We stay with you until you are inside.`, sourceIds: [k?.id].filter(Boolean) };
+    },
+  },
+  {
+    intent: 'smoke_detector',
+    match: /smoke detector|rauchmelder|beep/i,
+    answer: (src) => { const k = find(src, (s) => s.kind === 'knowledge' && /smoke detector/i.test(s.text)); return k && { canAnswer: true, answer: 'The detector has reached the end of its life. You may twist it off the ceiling mount to stop the beep — we replace it today and put the new one back up.', sourceIds: [k.id] }; },
+  },
+  {
+    intent: 'pets',
+    match: /\bdog\b|hund|\bpet\b|haustier|\bcat\b/i,
+    answer: (src) => {
+      const no = find(src, (s) => /no pets/i.test(s.text));
+      if (no) return { canAnswer: true, answer: 'Unfortunately pets are not allowed in this building (owner rule, also in the lease). You can cancel free of charge, or we find you a dog-friendly flat.', sourceIds: [no.id] };
+      const yes = find(src, (s) => /dogs?: 1 dog allowed|pet fee/i.test(s.text));
+      return yes ? { canAnswer: true, answer: yes.text.replace(/^[^:]+:\s*/, '').slice(0, 300), sourceIds: [yes.id] } : null;
+    },
+  },
+];
+
+/** Items a guest can ask for: in this flat, or on request from another flat of the same building. */
+export function findItem(world, unitId, wanted) {
+  const u = world.resolveUnit(unitId);
+  const re = new RegExp(wanted, 'i');
+  const here = u.amenities.find((a) => re.test(a.name));
+  if (here && here.status === 'operational') return { where: 'this flat', unit: u, amenity: here };
+  for (const other of world.unitsByBuilding.get(u.buildingId) || []) {
+    const a = (other.equipmentAndAmenities || []).find((x) => re.test(x.name) && x.status === 'operational' && x.isOnDemand);
+    if (a && other.resourceId !== unitId) return { where: `storage of ${other.profile.name} (same building)`, unit: world.resolveUnit(other.resourceId), amenity: a };
+  }
+  return null;
+}
+
+const ITEM_WORDS = [
+  ['cot|lettino|crib|baby bed|kinderbett', 'cot'],
+  ['high ?chair|seggiolone|hochstuhl', 'high chair'],
+  ['towel|handtuch|asciugaman', 'towels'],
+  ['iron|bügeleisen', 'iron'],
+  ['hair ?dryer|föhn', 'hair dryer'],
+];
+
+export function requestedItems(text) {
+  return ITEM_WORDS.filter(([re]) => new RegExp(re, 'i').test(text)).map(([re, name]) => ({ re: re.split('|')[0], name }));
+}
+
+/** Answer a guest question for a flat. Tries the LLM (grounded on sources), falls back to playbooks. */
+/** What the network will actually do for each requested item — used as a source so answers match the plan. */
+export function itemPlan(world, unitId, question) {
+  return requestedItems(question).map((it) => {
+    const hit = findItem(world, unitId, it.re);
+    if (hit?.where === 'this flat') {
+      const n = hit.amenity.name;
+      return { name: it.name, plan: `${n}: already in the flat${hit.amenity.location ? ` (${hit.amenity.location.toLowerCase()})` : ''}`, source: hit.amenity.resourceId, inFlat: `${n} ${/s$/i.test(n) ? 'are' : 'is'} in the flat${hit.amenity.location ? ` (${hit.amenity.location.toLowerCase()})` : ''}.` };
+    }
+    if (hit) return { name: it.name, plan: `${it.name}: will be brought from the building storage and set up before arrival`, source: hit.amenity.resourceId };
+    return { name: it.name, plan: `${it.name}: not in the building yet — the team is organising one for the arrival`, needsWork: true };
+  });
+}
+
+export async function answerQuestion(world, facts, { unitId, question, guest = {}, at, useLlm = llmAvailable() }) {
+  const sources = gatherSources(world, facts, unitId, at);
+  const plan = itemPlan(world, unitId, question);
+  plan.forEach((p, i) => sources.push({ id: `plan.item${i + 1}`, kind: 'plan', text: p.plan }));
+  const needsWork = plan.filter((p) => p.needsWork).map((p) => p.name);
+  if (useLlm) {
+    try {
+      const r = await structured({ system: SUPPORT_ANSWER.system, schema: SUPPORT_ANSWER.schema, user: SUPPORT_ANSWER.user({ question, guest: { firstName: guest.firstName || 'there', language: guest.language || 'en' }, sources }) });
+      if (r.data.canAnswer) return { ...r.data, needsWork, via: 'llm', ms: r.ms };
+      var llmMissing = r.data.missing; // second chance: deterministic playbooks below
+
+    } catch (e) {
+      // fall through to playbooks, keep the error for the log
+      var llmError = e.message;
+    }
+  }
+  // Combine every playbook that matches (guests often ask several things in one message).
+  const parts = plan.map((p, i) => ({
+    canAnswer: true,
+    intent: 'item',
+    answer: p.inFlat ? p.inFlat : p.needsWork ? `We are organising a ${p.name} for your arrival.` : `Yes, a ${p.name} will be set up before you arrive.`,
+    sourceIds: [p.source || `plan.item${i + 1}`],
+    needsWork: p.needsWork ? p.name : null,
+  }));
+  for (const pb of PLAYBOOKS) {
+    if (!pb.match.test(question)) continue;
+    const a = pb.answer(sources, question);
+    if (a) parts.push({ outdatedSources: [], ...a, intent: pb.intent });
+  }
+  const ok = parts.filter((p) => p.canAnswer);
+  const missing = parts.filter((p) => !p.canAnswer).map((p) => p.missing);
+  if (ok.length) {
+    return {
+      canAnswer: true,
+      answer: ok.map((p) => p.answer).join(' ') + (missing.length ? ' For the rest of your question a colleague gets back to you today.' : ''),
+      sourceIds: [...new Set(ok.flatMap((p) => p.sourceIds))],
+      outdatedSources: [...new Set(ok.flatMap((p) => p.outdatedSources || []))],
+      intents: ok.map((p) => p.intent),
+      partialMissing: missing,
+      needsWork: ok.filter((p) => p.needsWork).map((p) => p.needsWork),
+      missing: missing.join('; '),
+      via: 'playbook',
+      llmError,
+    };
+  }
+  return { canAnswer: false, answer: '', sourceIds: [], outdatedSources: [], missing: [llmMissing, ...missing].filter(Boolean).join('; ') || 'No playbook or source answers this question', via: 'playbook', llmError };
+}
+
+export { PLAYBOOKS };

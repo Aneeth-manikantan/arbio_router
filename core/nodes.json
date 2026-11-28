@@ -1,0 +1,132 @@
+{
+  "_about": "The team network. Each Arbio team is a node. A node receives tasks (tickets), runs its skills automatically, hands sub-tasks to neighbour nodes along edges, and escalates to a human ONLY when a humanRequired condition holds. Adding a team = adding a node here + its skills. Limits marked ASSUMPTION must be confirmed with the Arbio mentors.",
+  "nodes": {
+    "guest_comm": {
+      "name": "Guest Communication",
+      "role": "Front door: owns the guest relationship end to end. Stays responsible after handing work to other teams.",
+      "edges": [
+        "pm",
+        "guest_experience",
+        "central_ops",
+        "cleaning",
+        "finops"
+      ],
+      "hours": "07:00-23:00, night phone 23:00-07:00",
+      "limits": {
+        "compensationEUR": 50
+      }
+    },
+    "pm": {
+      "name": "Property Management",
+      "role": "On the ground: technicians, owners, building management, visits. Only team that talks to owners.",
+      "edges": [
+        "technician",
+        "building_mgmt",
+        "owner",
+        "cleaning",
+        "guest_comm"
+      ],
+      "hours": "weekdays; on call for emergencies at weekends",
+      "limits": {}
+    },
+    "guest_experience": {
+      "name": "Guest Experience",
+      "role": "Compensation, refunds, reviews.",
+      "edges": [
+        "finops",
+        "guest_comm"
+      ],
+      "limits": {
+        "compensationEUR": 300
+      }
+    },
+    "central_ops": {
+      "name": "Central Ops",
+      "role": "Calendars, availability, relocations, listings.",
+      "edges": [
+        "cleaning",
+        "guest_comm",
+        "finops"
+      ],
+      "limits": {}
+    },
+    "finops": {
+      "name": "FinOps",
+      "role": "Payments, refunds, deposits, payment links.",
+      "edges": [
+        "guest_experience"
+      ],
+      "limits": {}
+    },
+    "cleaning": {
+      "name": "Cleaning partner",
+      "role": "External: departure cleanings, extra cleanings, item delivery, key checks.",
+      "edges": [
+        "pm",
+        "central_ops",
+        "finops"
+      ],
+      "external": true,
+      "limits": {}
+    },
+    "technician": {
+      "name": "Technician (external)",
+      "external": true,
+      "edges": [
+        "pm"
+      ]
+    },
+    "building_mgmt": {
+      "name": "Building management (external)",
+      "external": true,
+      "edges": [
+        "pm"
+      ]
+    },
+    "owner": {
+      "name": "Owner",
+      "external": true,
+      "edges": [
+        "pm"
+      ]
+    }
+  },
+  "humanRequired": {
+    "_about": "Escalate to a human only for these reasons. Everything else the node does itself.",
+    "physical_presence": "Someone has to go to the flat or the building",
+    "phone_call_external": "Only reachable by phone (building management emergency line, technician scheduling)",
+    "owner_relationship": "Owner decision or conversation (owners only talk to Property Management)",
+    "money_over_limit": "Compensation / spend above the node's limit",
+    "safety": "Someone may be in danger (emergency services first)",
+    "no_option_found": "Automatic search found no viable option (e.g. no free flat)",
+    "rule_change_approval": "A knowledge/rule change needs a human to approve it",
+    "public_statement": "A statement on Arbio's behalf to a third party or in public (review reply, statement to building management)",
+    "external_no_response": "An external party did not answer before the deadline — someone must call",
+    "no_skill": "No node skill exists for this task yet — a person does it (and it is a candidate for a new skill)",
+    "skill_error": "A skill failed — a person checks"
+  },
+  "compensation": {
+    "_about": "ASSUMPTION — confirm with mentors. Share of the nightly rate per affected night, by severity.",
+    "pctPerNight": {
+      "low": 0.1,
+      "medium": 0.2,
+      "high": 0.35,
+      "urgent": 0.5
+    },
+    "byCase": {
+      "heating_hot_water": "high",
+      "wifi": "medium",
+      "cleaning_issue": "medium",
+      "amenity_broken": "low",
+      "parking": "full_extra",
+      "pests": "full_refund_remaining",
+      "health_hazard": "high"
+    }
+  },
+  "externalWaitMinutes": {
+    "_about": "How long a node waits for an external party before a person must chase (ASSUMPTION).",
+    "technician": 120,
+    "building_mgmt": 60,
+    "owner": 1440
+  }
+}

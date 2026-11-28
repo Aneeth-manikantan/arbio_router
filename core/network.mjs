@@ -1,0 +1,173 @@
+// Team-node network (orchestrator). Every Arbio team is a Node with its own skills and state variables.
+// The engine creates tickets → the network routes each to its team's node inbox → the node runs a skill:
+//   auto     → ticket done
+//   handoff  → ticket done + sub-tickets on neighbour nodes (only along edges in nodes.json)
+//   wait     → ticket waiting_external until the external party answers (a signal), or the deadline passes
+//   human    → ticket needs_human with a reason from nodes.json → humanRequired and a ready brief
+// All state lives in the shared store (core/state.mjs): nodes.<id>.{inbox, waiting, humanQueue, counters, lastAction}.
+import { readFileSync } from 'node:fs';
+import { join, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { Node } from './node.mjs';
+import { directory } from './directory.mjs';
+import { local } from './engine.mjs';
+import { role as guestComm } from './roles/guest_comm.mjs';
+import { role as propertyManagement } from './roles/property_management.mjs';
+import { guestExperience, centralOps, finops, cleaning } from './roles/back_office.mjs';
+import { technician, buildingMgmt, owner } from './roles/external.mjs';
+
+const here = dirname(fileURLToPath(import.meta.url));
+export const loadNetworkConfig = () => JSON.parse(readFileSync(join(here, 'nodes.json'), 'utf8'));
+
+/** Skill modules per node id. Adding a team = a nodes.json entry + a module here. */
+export const ROLE_MODULES = { guest_comm: guestComm, pm: propertyManagement, guest_experience: guestExperience, central_ops: centralOps, finops, cleaning, technician, building_mgmt: buildingMgmt, owner };
+
+const OPEN_STATES = ['open', 'needs_human', 'blocked', 'waiting_external'];
+
+export class Network {
+  constructor(engine, cfg = loadNetworkConfig(), { useLlm = false } = {}) {
+    this.engine = engine;
+    this.store = engine.store;
+    this.cfg = cfg;
+    this.useLlm = useLlm;
+    this.dir = directory(engine.world, engine.facts);
+    this.nodes = Object.fromEntries(Object.entries(cfg.nodes).map(([id, conf]) => [id, new Node(id, conf, ROLE_MODULES[id], this.store)]));
+    this.seenSignals = 0;
+    engine.on((e) => {
+      if (e.type === 'ticket' && e.ticket.status === 'open') this.enqueue(e.ticket);
+    });
+  }
+
+  get messages() { return this.store.state.bus; }
+
+  enqueue(ticket) {
+    const node = this.nodes[ticket.team];
+    if (node && !node.state.inbox.includes(ticket.id)) node.state.inbox.push(ticket.id);
+  }
+
+  ticket(id) { return this.engine.tickets.find((t) => t.id === id); }
+
+  ctx(ticket) {
+    const inc = this.engine.incidents.find((i) => i.id === ticket.incidentId);
+    const u = this.engine.world.resolveUnit(inc?.unitIds[0]);
+    const scope = new Set([inc?.unitIds[0], u?.buildingId, u?.propertyId, u?.cityId, ...(inc?.reservationIds || [])]);
+    return {
+      world: this.engine.world,
+      engine: this.engine,
+      store: this.store,
+      dir: this.dir,
+      incident: inc,
+      facts: this.engine.facts.filter((f) => scope.has(f.appliesTo?.id)),
+      allFacts: this.engine.facts,
+      signals: this.engine.signals,
+      now: this.engine.now,
+      cfg: this.cfg,
+      useLlm: this.useLlm,
+    };
+  }
+
+  /** Drain all node inboxes (handoffs keep feeding them), then check external replies and deadlines. */
+  async process() {
+    this.collectExternalReplies();
+    this.watchDeadlines();
+    let guard = 0;
+    for (;;) {
+      const node = Object.values(this.nodes).find((n) => n.state.inbox.length);
+      if (!node || guard++ > 500) break;
+      const ticket = this.ticket(node.state.inbox.shift());
+      if (!ticket || ticket.status !== 'open') continue;
+      const c = this.ctx(ticket);
+      const r = await node.handle(ticket, c);
+      ticket.handledBy = node.id;
+      ticket.actions = [...(ticket.actions || []), ...(r.actions || [])];
+      const name = node.config.name;
+      if (r.outcome === 'auto' || r.outcome === 'handoff') {
+        this.engine.setTicket(ticket, { status: 'done', resolution: 'auto' }, `${name} node: ${(r.actions || []).join(' · ')}`);
+        this.unblock(ticket);
+        for (const h of r.handoffs || []) {
+          const sub = this.engine.upsertTicket(c.incident, { key: h.key, team: h.node, title: h.title, priority: ticket.priority, data: h.data }, `Handoff ${node.id} → ${h.node}`, null);
+          sub.parentTicketId = ticket.id;
+          this.store.push('bus', { at: this.engine.now, from: node.id, to: h.node, ticketId: sub.id, title: h.title }, 'handoff');
+        }
+      } else if (r.outcome === 'wait') {
+        const waitMin = this.cfg.externalWaitMinutes?.[r.party] ?? 120;
+        const dueAt = new Date(new Date(this.engine.now).getTime() + waitMin * 60000).toISOString();
+        this.engine.setTicket(ticket, { status: 'waiting_external', waitingParty: r.party, dueAt }, `${name} node: ${(r.actions || []).join(' · ')} (chase after ${waitMin} min)`);
+        node.state.waiting.push(ticket.id);
+      } else {
+        this.engine.setTicket(ticket, { status: 'needs_human', resolution: 'human', humanReason: r.reason, brief: r.brief }, `${this.cfg.humanRequired[r.reason] || r.reason}: ${r.brief}`);
+        node.state.humanQueue.push(ticket.id);
+      }
+    }
+    this.closeFinished();
+    this.store.refreshViews();
+  }
+
+  /** A signal from an external party completes the tasks waiting on that party for the same guest/flat. */
+  collectExternalReplies() {
+    const fresh = this.engine.signals.slice(this.seenSignals);
+    this.seenSignals = this.engine.signals.length;
+    const people = this.engine.world.raw.people;
+    for (const sig of fresh) {
+      const by = sig.by || '';
+      const party = sig.kind === 'technician_note' || people.some((p) => p.type === 'Technician' && by === p.name) ? 'technician'
+        : /hausverwaltung|building management|\bHV\b/i.test(`${by} ${sig.text}`) ? 'building_mgmt'
+        : people.some((p) => p.type === 'Owner' && (by === p.name || by.includes(p.name))) ? 'owner' : null;
+      if (!party) continue;
+      for (const t of this.engine.tickets.filter((t) => t.status === 'waiting_external' && t.waitingParty === party)) {
+        const inc = this.engine.incidents.find((i) => i.id === t.incidentId);
+        if (!inc || !(inc.reservationIds.includes(sig.reservationId) || inc.unitIds.includes(sig.unitId))) continue;
+        this.engine.setTicket(t, { status: 'done', resolution: 'auto', reply: sig.text }, `Reply from ${party}: "${sig.text.slice(0, 120)}"`, sig);
+        const n = this.nodes[t.team];
+        if (n) n.state.waiting = n.state.waiting.filter((id) => id !== t.id);
+      }
+    }
+  }
+
+  /** Waiting too long on an external party → a person takes over (phone call, chase). */
+  watchDeadlines() {
+    for (const t of this.engine.tickets.filter((t) => t.status === 'waiting_external' && new Date(t.dueAt) < new Date(this.engine.now))) {
+      this.engine.setTicket(t, { status: 'needs_human', resolution: 'human', humanReason: 'external_no_response', brief: `No reply from ${t.waitingParty} since ${local(t.updatedAt || t.createdAt)} — call them.` }, `${this.cfg.humanRequired.external_no_response}: ${t.title}`);
+      const n = this.nodes[t.team];
+      if (n) { n.state.waiting = n.state.waiting.filter((id) => id !== t.id); n.state.humanQueue.push(t.id); }
+    }
+  }
+
+  unblock(ticket) {
+    for (const t of this.engine.tickets.filter((t) => t.blockedBy === ticket.id && t.status === 'blocked')) {
+      this.engine.setTicket(t, { status: 'open', blockedBy: null }, `Unblocked: "${ticket.title}" is done`);
+    }
+  }
+
+  /** A person finished a needs_human ticket (UI / API / replayed event). */
+  async completeByHuman(ticketId, note = 'Done by a person') {
+    const t = this.ticket(ticketId);
+    if (!t) return null;
+    this.engine.setTicket(t, { status: 'done' }, note);
+    const n = this.nodes[t.team];
+    if (n) n.state.humanQueue = n.state.humanQueue.filter((id) => id !== t.id);
+    this.unblock(t);
+    await this.process();
+    return t;
+  }
+
+  /** An incident closes when no work is open, the fix is confirmed or nothing needed fixing, and the guest is told. */
+  closeFinished() {
+    for (const inc of this.engine.incidents.filter((i) => i.status !== 'closed')) {
+      const ts = this.engine.ticketsOf(inc);
+      if (!ts.length || ts.some((t) => OPEN_STATES.includes(t.status)) || !inc.guestInformed) continue;
+      for (const m of inc.guestMessages) if (m.status === 'draft') m.status = 'superseded';
+      inc.status = 'closed';
+      inc.closedAt = this.engine.now;
+      this.engine.log({ incidentId: inc.id, change: 'incident_closed', reason: 'All team tasks done and the guest is informed' });
+    }
+  }
+
+  metrics() {
+    this.store.refreshViews();
+    const m = this.store.state.metrics;
+    const byNode = Object.fromEntries(Object.entries(this.store.state.nodes).map(([k, n]) => [k, { auto: n.counters.auto + n.counters.handoff, human: n.counters.human, waiting: n.counters.waiting }]));
+    const byReason = this.engine.tickets.filter((t) => t.resolution === 'human').reduce((acc, t) => ((acc[t.humanReason] = (acc[t.humanReason] || 0) + 1), acc), {});
+    return { tasks: m.ticketsAuto + m.ticketsHuman, auto: m.ticketsAuto, human: m.ticketsHuman, autoRate: m.autoRate, handoffs: m.handoffs, incidentsClosed: m.incidentsClosed, waitingExternal: m.ticketsWaitingExternal, byNode, byReason };
+  }
+}

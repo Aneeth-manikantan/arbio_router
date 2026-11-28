@@ -1,0 +1,117 @@
+{
+  "_note": "Facts extracted from free text (emails, knowledge). Currently a hand-checked cache in the exact shape the LLM extractor will produce (lib/facts LLM pass overwrites this file). The demo runs from this cache, so it works offline.",
+  "facts": [
+    {
+      "id": "f-email-heating-vh",
+      "source": "email",
+      "sourceId": "9acba215-6b9d-4140-afae-b387688639c7",
+      "text": "HV Brandl replaces the central heating pump in the Lindenhof front building on Sat 28.11.2026, 08:00 to about 16:00: no hot water and no heating in the whole front building. Notice posted in the staircase.",
+      "appliesTo": { "scope": "building", "id": "bld-c4dd6b9eba2c" },
+      "validFrom": "2026-11-28T08:00:00+01:00",
+      "validUntil": "2026-11-28T16:00:00+01:00",
+      "tags": ["planned_maintenance", "no_heating", "no_hot_water", "building_issue"],
+      "confidence": 0.97,
+      "evidence": "am Samstag, 28.11.2026, von 08:00 bis ca. 16:00 Uhr wird im Vorderhaus ... die Umwälzpumpe der Zentralheizung getauscht"
+    },
+    {
+      "id": "f-email-boiler-quote-31",
+      "source": "email",
+      "sourceId": "521d6787-9c6b-4b4b-a3f9-3f61714bd89f",
+      "text": "Haustechnik Kowalczyk quoted 4,380 EUR to replace the 2009 Vaillant boiler in the back building, 3rd floor (Loft 31). Delivery 2 to 3 weeks after order.",
+      "appliesTo": { "scope": "unit", "id": "unt-a80ad179fd0b" },
+      "tags": ["repair_quote", "repeat_issue", "boiler_end_of_life", "needs_owner_consent"],
+      "amountEUR": 4380,
+      "confidence": 0.93,
+      "evidence": "Austausch der Gastherme (Vaillant ecoTEC, Bj. 2009) in der Wohnung HH 3. OG ... 4.380,00 EUR"
+    },
+    {
+      "id": "f-email-door-code-kanalblick",
+      "source": "email",
+      "sourceId": "809c7b4d-424e-4c9c-a73a-828c40769c48",
+      "text": "New building door code for Am Kanalbogen 7 from 01.12.2026 00:00: 8124#. The old code stops working then.",
+      "appliesTo": { "scope": "property", "id": "prp-2907a8a99479" },
+      "validFrom": "2026-12-01T00:00:00+01:00",
+      "tags": ["door_code_change"],
+      "newCode": "8124#",
+      "supersedes": "f-kb-door-code-nov",
+      "confidence": 0.98,
+      "evidence": "ab dem 01.12.2026, 00:00 Uhr gilt für die Haustür Am Kanalbogen 7 der neue Code: 8124#"
+    },
+    {
+      "id": "f-email-noise-top12",
+      "source": "email",
+      "sourceId": "0c68605f-8d65-4806-a1b4-3efcace2cf91",
+      "text": "Building management Pichler: loud music in Top 12 from 23:00 to 02:30, at least 10 people on terrace and staircase, police called 01:50. Third complaint in 2026. Owner will be informed in writing; statement wanted by Monday.",
+      "appliesTo": { "scope": "unit", "id": "unt-f7264edf7620" },
+      "validFrom": "2026-11-27T23:00:00+01:00",
+      "tags": ["noise_complaint", "police", "third_strike", "owner_informed", "statement_due_monday"],
+      "confidence": 0.95,
+      "evidence": "Das ist die dritte Beschwerde zu dieser Wohnung im Jahr 2026"
+    },
+    {
+      "id": "f-kb-heating-vh",
+      "source": "knowledge",
+      "sourceId": "kne-354d3eb61abf",
+      "text": "Front building heating and hot water are central, run by HV Brandl, not Arbio. We have no key to the boiler room. HV Brandl weekend emergency line exists.",
+      "appliesTo": { "scope": "building", "id": "bld-c4dd6b9eba2c" },
+      "tags": ["building_managed_heating", "no_key_boiler_room", "no_technician"],
+      "confidence": 0.95
+    },
+    {
+      "id": "f-kb-door-code-nov",
+      "source": "knowledge",
+      "sourceId": "kne-703be3faee5d",
+      "text": "Kanalblick building door code November 2026: 4471#. Changes on the 1st of each month.",
+      "appliesTo": { "scope": "property", "id": "prp-2907a8a99479" },
+      "validUntil": "2026-12-01T00:00:00+01:00",
+      "tags": ["door_code"],
+      "confidence": 0.9
+    },
+    {
+      "id": "f-kb-mould-02",
+      "source": "knowledge",
+      "sourceId": "kne-49ac76f409fb",
+      "text": "Garden Flat 02 has a documented mould history: 03/2025, 01/2026, 10/2026 (15% refund, anti-mould paint, dehumidifier). Owner blames guests, plans to look at walls in spring 2027.",
+      "appliesTo": { "scope": "unit", "id": "unt-f781c5368a2e" },
+      "tags": ["mould_history", "repeat_issue", "owner_dispute_risk"],
+      "confidence": 0.95
+    },
+    {
+      "id": "f-kb-smoke-hofgarten",
+      "source": "knowledge",
+      "sourceId": "kne-43feb2ed2cf0",
+      "text": "Hofgarten smoke detectors have a non-replaceable 10-year battery (installed 2016). Beeping = replace whole detector. Katharina has 2 spares in the Vienna office.",
+      "appliesTo": { "scope": "property", "id": "prp-2a58d584daf5" },
+      "tags": ["smoke_detector_end_of_life", "spare_available"],
+      "confidence": 0.92
+    },
+    {
+      "id": "f-owner-lindenhof-300",
+      "source": "property_notes",
+      "sourceId": "prp-0efd576848a5",
+      "text": "Lindenhof owner (Frau Weiß) wants a call before any repair over 300 EUR.",
+      "appliesTo": { "scope": "property", "id": "prp-0efd576848a5" },
+      "tags": ["owner_consent_threshold"],
+      "thresholdEUR": 300,
+      "confidence": 0.95
+    },
+    {
+      "id": "f-owner-lechner-ask-first",
+      "source": "property_notes",
+      "sourceId": "prp-6ba760f356ae",
+      "text": "Stadtbahn owner Herr Lechner lives in the building and must be told before anyone (technician, pest control) enters the flat.",
+      "appliesTo": { "scope": "property", "id": "prp-6ba760f356ae" },
+      "tags": ["owner_must_be_asked_before_entry"],
+      "confidence": 0.95
+    },
+    {
+      "id": "f-no-pets-lindenhof",
+      "source": "unit_notes",
+      "sourceId": "unt-6afae923ccc8",
+      "text": "No pets in the whole Lindenhof (owner rule, also in the lease).",
+      "appliesTo": { "scope": "property", "id": "prp-0efd576848a5" },
+      "tags": ["no_pets"],
+      "confidence": 0.95
+    }
+  ]
+}

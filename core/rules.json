@@ -1,0 +1,867 @@
+{
+  "_about": "The rulebook. Rules are data: editable without code. Every rule that fires adds its id + because-text to the decision trace. All rules whose `when` matches are applied; priority = highest, tickets/offers accumulate. Paths: case, unit.*, guest.*, cues.*, facts (list of active fact tags), time.*, incident.*. Operators: plain value (equals), {\"in\":[]}, {\"gte\":n}, {\"lte\":n}, {\"has\":tag}, {\"not\":cond}, {\"any\":[{path:cond}...]}.",
+  "teams": {
+    "guest_comm": "Guest Communication",
+    "pm": "Property Management",
+    "guest_experience": "Guest Experience",
+    "central_ops": "Central Ops",
+    "finops": "FinOps",
+    "cleaning": "Cleaning partner",
+    "building_mgmt": "Building management (external)",
+    "technician": "Technician (external)"
+  },
+  "sla": {
+    "urgent": 30,
+    "high": 120,
+    "medium": "same_working_day",
+    "low": 1440
+  },
+  "rules": [
+    {
+      "id": "R-GENERAL",
+      "case": "general",
+      "when": {},
+      "because": "Guest question — answer from the flat's data, hand over only if no source answers it",
+      "then": {
+        "scope": "reservation",
+        "priority": "medium",
+        "tickets": [
+          {
+            "key": "answer_guest",
+            "team": "guest_comm",
+            "title": "Answer the guest from the flat's data (support skill)"
+          }
+        ],
+        "autoResolvable": true
+      }
+    },
+    {
+      "id": "R-HEAT-BUILDING",
+      "case": "heating_hot_water",
+      "when": {
+        "unit.heatingIsCentral": true,
+        "facts": {
+          "has": "planned_maintenance"
+        }
+      },
+      "because": "Central heating of the building + building management announced maintenance today",
+      "then": {
+        "scope": "building",
+        "priority": "high",
+        "noTechnician": true,
+        "tickets": [
+          {
+            "key": "inform_building_guests",
+            "team": "guest_comm",
+            "title": "Tell all guests in the building the truth: planned heating work, ETA from building management"
+          },
+          {
+            "key": "contact_building_mgmt",
+            "team": "pm",
+            "title": "Get ETA and an emergency plan from building management"
+          }
+        ],
+        "guestMessage": "building_maintenance"
+      }
+    },
+    {
+      "id": "R-HEAT-BUILDING-NOFACT",
+      "case": "heating_hot_water",
+      "when": {
+        "unit.heatingIsCentral": true,
+        "facts": {
+          "not": {
+            "has": "planned_maintenance"
+          }
+        }
+      },
+      "because": "Central heating is run by building management — Arbio has no key, no own technician",
+      "then": {
+        "scope": "building",
+        "priority": "high",
+        "noTechnician": true,
+        "tickets": [
+          {
+            "key": "contact_building_mgmt",
+            "team": "pm",
+            "title": "Contact building management, log every contact"
+          },
+          {
+            "key": "update_guest_30min",
+            "team": "guest_comm",
+            "title": "Update the guest at least every 30 minutes"
+          }
+        ],
+        "guestMessage": "building_issue_checking"
+      }
+    },
+    {
+      "id": "R-HEAT-UNIT",
+      "case": "heating_hot_water",
+      "when": {
+        "unit.heatingIsCentral": false
+      },
+      "because": "Own gas boiler in the flat — unit repair path",
+      "then": {
+        "scope": "unit",
+        "priority": "high",
+        "tickets": [
+          {
+            "key": "book_technician",
+            "team": "pm",
+            "title": "Book a heating technician",
+            "params": {
+              "specialty": "heating"
+            },
+            "waitingOn": "technician"
+          },
+          {
+            "key": "keep_guest_warm",
+            "team": "guest_comm",
+            "title": "Point the guest to the backup heater, confirm it helps"
+          }
+        ],
+        "guestMessage": "repair_organised"
+      }
+    },
+    {
+      "id": "R-HEAT-VULNERABLE",
+      "case": "heating_hot_water",
+      "when": {
+        "any": [
+          {
+            "guest.hasChild": true
+          },
+          {
+            "cues.health": true
+          }
+        ]
+      },
+      "because": "Small child or health issue in a cold flat",
+      "then": {
+        "priority": "urgent",
+        "offers": [
+          "extra_heaters",
+          "move_option"
+        ]
+      }
+    },
+    {
+      "id": "R-HEAT-REPEAT",
+      "case": "heating_hot_water",
+      "when": {
+        "facts": {
+          "has": "repeat_issue"
+        },
+        "unit.heatingIsCentral": false
+      },
+      "because": "Same boiler failed this month already and a replacement quote exists",
+      "then": {
+        "flags": [
+          "repeat_issue"
+        ],
+        "tickets": [
+          {
+            "key": "owner_consent",
+            "team": "pm",
+            "title": "Get the owner's written consent (repair above the owner's limit)",
+            "waitingOn": "owner"
+          }
+        ]
+      }
+    },
+    {
+      "id": "R-HEAT-FIX-FAILED",
+      "case": "heating_hot_water",
+      "when": {
+        "cues.technicianReport": true,
+        "cues.failedFix": true,
+        "unit.heatingIsCentral": false
+      },
+      "because": "Technician confirms no fix before the part arrives — guest stays without heating",
+      "then": {
+        "priority": "urgent",
+        "offers": [
+          "move_option"
+        ],
+        "tickets": [
+          {
+            "key": "find_replacement_flat",
+            "team": "guest_comm",
+            "title": "Hold a replacement flat (same building first) before offering it"
+          }
+        ]
+      }
+    },
+    {
+      "id": "R-HEAT-FIRST-FAIL",
+      "case": "heating_hot_water",
+      "when": {
+        "cues.failedFix": true,
+        "unit.heatingIsCentral": false,
+        "cues.technicianReport": {
+          "not": true
+        }
+      },
+      "because": "Guest's own reset did not help — technician needed now",
+      "then": {
+        "priority": "urgent"
+      }
+    },
+    {
+      "id": "R-HEAT-COMP",
+      "case": "heating_hot_water",
+      "when": {
+        "any": [
+          {
+            "cues.wantsRefund": true
+          },
+          {
+            "cues.technicianReport": true,
+            "cues.failedFix": true
+          }
+        ]
+      },
+      "because": "Fix first, compensate second: the fix failed or the guest asks for money back — compensation for the cold nights",
+      "then": {
+        "offers": [
+          "partial_refund"
+        ],
+        "tickets": [
+          {
+            "key": "compensation",
+            "team": "guest_experience",
+            "title": "Decide compensation for nights without heating"
+          }
+        ]
+      }
+    },
+    {
+      "id": "R-ACCESS",
+      "case": "access",
+      "when": {},
+      "because": "Guest cannot get in — stay in contact until they are inside",
+      "then": {
+        "scope": "reservation",
+        "priority": "urgent",
+        "tickets": [
+          {
+            "key": "remote_open_or_backup",
+            "team": "guest_comm",
+            "title": "Open remotely or send the backup access route; stay in contact until the guest is inside"
+          },
+          {
+            "key": "backup_key_return",
+            "team": "cleaning",
+            "title": "Check backup key is back in the box at next cleaning"
+          }
+        ],
+        "guestMessage": "access_backup"
+      }
+    },
+    {
+      "id": "R-LOCK-BATTERY",
+      "case": "lock_battery",
+      "when": {},
+      "because": "Lock battery low — keypad loses connection to the lock",
+      "then": {
+        "scope": "unit",
+        "priority": "high",
+        "tickets": [
+          {
+            "key": "replace_lock_battery",
+            "team": "pm",
+            "title": "Replace smart lock batteries"
+          }
+        ]
+      }
+    },
+    {
+      "id": "R-LOCK-BATTERY-ARRIVAL",
+      "case": "lock_battery",
+      "when": {
+        "guest.arrivesWithinHours": {
+          "lte": 24
+        }
+      },
+      "because": "A guest arrives within 24h, possibly at night with minimal staff",
+      "then": {
+        "priority": "urgent",
+        "tickets": [
+          {
+            "key": "send_backup_plan",
+            "team": "guest_comm",
+            "title": "Send arriving guest the backup key box location + code before arrival"
+          }
+        ],
+        "guestMessage": "pre_arrival_backup"
+      }
+    },
+    {
+      "id": "R-WIFI",
+      "case": "wifi",
+      "when": {},
+      "because": "Wifi down — resend credentials, restart router, report",
+      "then": {
+        "scope": "unit",
+        "priority": "medium",
+        "tickets": [
+          {
+            "key": "answer_guest",
+            "team": "guest_comm",
+            "title": "Answer the guest from the flat's data (support skill)"
+          },
+          {
+            "key": "wifi_repair",
+            "team": "pm",
+            "title": "Check router / provider, create repair job"
+          }
+        ],
+        "guestMessage": "wifi_steps",
+        "autoResolvable": true
+      }
+    },
+    {
+      "id": "R-WIFI-WORKER",
+      "case": "wifi",
+      "when": {
+        "any": [
+          {
+            "cues.deadline": true
+          },
+          {
+            "guest.nights": {
+              "gte": 3
+            }
+          }
+        ]
+      },
+      "because": "Guest works from the flat (long stay / call deadline)",
+      "then": {
+        "priority": "urgent",
+        "offers": [
+          "hotspot_or_cafe_tip",
+          "partial_refund_if_long"
+        ]
+      }
+    },
+    {
+      "id": "R-WIFI-KB-OUTDATED",
+      "case": "wifi",
+      "when": {
+        "facts": {
+          "has": "kb_outdated"
+        }
+      },
+      "because": "The knowledge entry the auto-reply used is outdated (router was replaced)",
+      "then": {
+        "flags": [
+          "knowledge_outdated"
+        ],
+        "tickets": [
+          {
+            "key": "fix_knowledge",
+            "team": "guest_comm",
+            "title": "Update knowledge entry (router model + network name)"
+          }
+        ]
+      }
+    },
+    {
+      "id": "R-WIFI-OUTAGE",
+      "case": "wifi",
+      "when": {
+        "cues.providerOutage": true
+      },
+      "because": "Provider outage in the area — no technician, tell the guest the ETA",
+      "then": {
+        "noTechnician": true,
+        "cancel": [
+          "wifi_repair"
+        ],
+        "guestMessage": "provider_outage"
+      }
+    },
+    {
+      "id": "R-HEALTH",
+      "case": "health_hazard",
+      "when": {},
+      "because": "Health hazard (mould) reported",
+      "then": {
+        "scope": "unit",
+        "priority": "high",
+        "tickets": [
+          {
+            "key": "site_inspection",
+            "team": "pm",
+            "title": "Inspect and document with photos",
+            "params": {
+              "what": "mould"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "R-HEALTH-VULNERABLE",
+      "case": "health_hazard",
+      "when": {
+        "any": [
+          {
+            "cues.health": true
+          },
+          {
+            "guest.hasChild": true
+          }
+        ]
+      },
+      "because": "Child / asthma — move must be offered, do not wait for the owner",
+      "then": {
+        "priority": "urgent",
+        "offers": [
+          "move_option"
+        ],
+        "tickets": [
+          {
+            "key": "find_replacement_flat",
+            "team": "guest_comm",
+            "title": "Hold a replacement flat (same building first) before offering it"
+          },
+          {
+            "key": "compile_evidence",
+            "team": "pm",
+            "title": "Prepare evidence (history + photos) for the owner conversation"
+          }
+        ]
+      }
+    },
+    {
+      "id": "R-HEALTH-HISTORY",
+      "case": "health_hazard",
+      "when": {
+        "facts": {
+          "has": "mould_history"
+        }
+      },
+      "because": "Documented mould history — not the guests' fault",
+      "then": {
+        "flags": [
+          "repeat_issue",
+          "owner_dispute_risk"
+        ]
+      }
+    },
+    {
+      "id": "R-PESTS",
+      "case": "pests",
+      "when": {},
+      "because": "Bed bugs: guest leaves, flat must be blocked until treated",
+      "then": {
+        "scope": "unit",
+        "priority": "urgent",
+        "offers": [
+          "refund_last_night",
+          "reimburse_hotel"
+        ],
+        "tickets": [
+          {
+            "key": "block_calendar",
+            "team": "central_ops",
+            "title": "Block the flat until pest control confirms; move next arrivals"
+          },
+          {
+            "key": "book_technician",
+            "team": "pm",
+            "title": "Book pest control (first visit + follow-up)",
+            "params": {
+              "specialty": "pest"
+            },
+            "waitingOn": "technician"
+          },
+          {
+            "key": "compensation",
+            "team": "guest_experience",
+            "title": "Refund remaining night + hotel"
+          }
+        ]
+      }
+    },
+    {
+      "id": "R-OWNER-ASK-FIRST",
+      "case": {
+        "in": [
+          "pests",
+          "amenity_broken",
+          "health_hazard"
+        ]
+      },
+      "when": {
+        "facts": {
+          "has": "owner_must_be_asked_before_entry"
+        }
+      },
+      "because": "Owner must be told before anyone enters the flat",
+      "then": {
+        "tickets": [
+          {
+            "key": "tell_owner",
+            "team": "pm",
+            "title": "Tell the owner before anyone enters the flat",
+            "waitingOn": "owner",
+            "blocks": [
+              "book_technician"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "R-AMENITY-WRONG-PROMISE",
+      "case": "amenity_broken",
+      "when": {
+        "facts": {
+          "has": "wrong_promise"
+        }
+      },
+      "because": "Auto-reply promised an amenity that is out of order",
+      "then": {
+        "scope": "reservation",
+        "priority": "high",
+        "flags": [
+          "knowledge_outdated"
+        ],
+        "tickets": [
+          {
+            "key": "correct_guest",
+            "team": "guest_comm",
+            "title": "Correct the wrong promise to the guest and offer an alternative"
+          }
+        ],
+        "guestMessage": "correct_promise"
+      }
+    },
+    {
+      "id": "R-CLEANING",
+      "case": "cleaning_issue",
+      "when": {},
+      "because": "Flat not ready — ask for photos, cleaner decides quick clean / move",
+      "then": {
+        "scope": "reservation",
+        "priority": "high",
+        "tickets": [
+          {
+            "key": "cleaner_return",
+            "team": "cleaning",
+            "title": "Return for a quick re-clean of what the guest reported — give the guest a time"
+          }
+        ]
+      }
+    },
+    {
+      "id": "R-NOISE",
+      "case": "noise",
+      "when": {},
+      "because": "Noise complaint from building management",
+      "then": {
+        "scope": "reservation",
+        "priority": "high",
+        "tickets": [
+          {
+            "key": "warn_guest_house_rules",
+            "team": "guest_comm",
+            "title": "Remind the guest of the quiet hours and guest limit"
+          },
+          {
+            "key": "statement_building_mgmt",
+            "team": "pm",
+            "title": "Send statement to building management by Monday; inform owner",
+            "waitingOn": "owner"
+          }
+        ],
+        "guestMessage": "house_rules_warning"
+      }
+    },
+    {
+      "id": "R-NOISE-THIRD",
+      "case": "noise",
+      "when": {
+        "facts": {
+          "has": "third_strike"
+        }
+      },
+      "because": "Third complaint this year — damage check after checkout, review listing rules",
+      "then": {
+        "priority": "urgent",
+        "tickets": [
+          {
+            "key": "damage_check",
+            "team": "cleaning",
+            "title": "Damage check at checkout (photos) for deposit claim"
+          }
+        ]
+      }
+    },
+    {
+      "id": "R-COMP",
+      "case": "compensation",
+      "when": {},
+      "because": "Compensation request — within limits Guest Comm, above Guest Experience",
+      "then": {
+        "scope": "reservation",
+        "priority": "medium",
+        "tickets": [
+          {
+            "key": "compensation",
+            "team": "guest_experience",
+            "title": "Decide compensation (severity × duration)"
+          }
+        ],
+        "guestMessage": "compensation_ack"
+      }
+    },
+    {
+      "id": "R-COMP-REVIEW",
+      "case": "compensation",
+      "when": {
+        "cues.reviewThreat": true
+      },
+      "because": "Review deadline today — answer now (amount does not change because of the threat)",
+      "then": {
+        "priority": "high"
+      }
+    },
+    {
+      "id": "R-SMOKE",
+      "case": "smoke_detector",
+      "when": {},
+      "because": "Beeping smoke detector — legal safety device, replace whole unit",
+      "then": {
+        "scope": "unit",
+        "priority": "high",
+        "tickets": [
+          {
+            "key": "answer_guest",
+            "team": "guest_comm",
+            "title": "Answer the guest from the flat's data (support skill)"
+          },
+          {
+            "key": "replace_safety_device",
+            "team": "pm",
+            "title": "Replace the safety device before the next guest",
+            "params": {
+              "device": "smoke detector"
+            }
+          }
+        ],
+        "guestMessage": "smoke_detector"
+      }
+    },
+    {
+      "id": "R-STAY",
+      "case": "stay_change",
+      "when": {},
+      "because": "Late check-out / early check-in / extension — check cleaning plan before promising",
+      "then": {
+        "scope": "reservation",
+        "priority": "medium",
+        "tickets": [
+          {
+            "key": "check_cleaning_plan",
+            "team": "guest_comm",
+            "title": "Check cleaning plan + next arrival, answer the guest today"
+          }
+        ]
+      }
+    },
+    {
+      "id": "R-ITEM",
+      "case": "item_request",
+      "when": {},
+      "because": "Item request — job for cleaning partner",
+      "then": {
+        "scope": "reservation",
+        "priority": "low",
+        "tickets": [
+          {
+            "key": "answer_guest",
+            "team": "guest_comm",
+            "title": "Answer the guest from the flat's data (support skill)"
+          },
+          {
+            "key": "bring_item",
+            "team": "cleaning",
+            "title": "Bring requested item(s) before arrival"
+          }
+        ],
+        "autoResolvable": true
+      }
+    },
+    {
+      "id": "R-PARKING",
+      "case": "parking",
+      "when": {},
+      "because": "Parking / garage issue",
+      "then": {
+        "scope": "reservation",
+        "priority": "medium",
+        "tickets": [
+          {
+            "key": "answer_guest",
+            "team": "guest_comm",
+            "title": "Answer the guest from the flat's data (support skill)"
+          },
+          {
+            "key": "parking_help",
+            "team": "guest_comm",
+            "title": "Help with garage access; refund parking if not usable"
+          }
+        ]
+      }
+    },
+    {
+      "id": "R-PET-NOPETS",
+      "case": "pet_request",
+      "when": {
+        "facts": {
+          "has": "no_pets"
+        }
+      },
+      "because": "No pets allowed in this property (owner rule + lease)",
+      "then": {
+        "scope": "reservation",
+        "priority": "medium",
+        "tickets": [
+          {
+            "key": "pet_decline",
+            "team": "guest_comm",
+            "title": "Decline the pet kindly; offer free cancellation or a pet-friendly flat"
+          }
+        ],
+        "guestMessage": "pet_declined",
+        "autoResolvable": true
+      }
+    },
+    {
+      "id": "R-DOUBLE",
+      "case": "double_booking",
+      "when": {},
+      "because": "Two paid bookings overlap in one flat",
+      "then": {
+        "scope": "unit",
+        "priority": "urgent",
+        "tickets": [
+          {
+            "key": "relocate_booking",
+            "team": "central_ops",
+            "title": "Move one booking (same building first), fix both cleanings"
+          },
+          {
+            "key": "tell_moved_guest",
+            "team": "guest_comm",
+            "title": "Hold replacement, then tell the moved guest with one option + new check-in details"
+          }
+        ]
+      }
+    },
+    {
+      "id": "R-DOOR-CODE",
+      "case": "door_code_change",
+      "when": {},
+      "because": "Building door code changes — check-in guides and in-house guests must get the new code",
+      "then": {
+        "scope": "building",
+        "priority": "high",
+        "tickets": [
+          {
+            "key": "update_guide_code",
+            "team": "guest_comm",
+            "title": "Update check-in guide/knowledge with the new door code"
+          },
+          {
+            "key": "tell_inhouse_new_code",
+            "team": "guest_comm",
+            "title": "Send new code to guests staying across the change"
+          }
+        ]
+      }
+    },
+    {
+      "id": "R-PET-ASK",
+      "case": "pet_request",
+      "when": {
+        "facts": {
+          "not": {
+            "has": "no_pets"
+          }
+        }
+      },
+      "because": "Pet question where pets may be allowed — answer with the flat's pet policy",
+      "then": {
+        "scope": "reservation",
+        "priority": "low",
+        "tickets": [
+          {
+            "key": "answer_guest",
+            "team": "guest_comm",
+            "title": "Answer the guest from the flat's data (support skill)"
+          }
+        ],
+        "autoResolvable": true
+      }
+    },
+    {
+      "id": "R-COMP-BADREVIEW",
+      "case": "compensation",
+      "when": {
+        "cues.badReview": true
+      },
+      "because": "A bad review was published — reply publicly with facts, and learn from the missed promise",
+      "then": {
+        "priority": "high",
+        "flags": [
+          "sla_missed"
+        ],
+        "tickets": [
+          {
+            "key": "review_response",
+            "team": "guest_experience",
+            "title": "Reply to the review (facts, no amounts)"
+          }
+        ]
+      }
+    },
+    {
+      "id": "R-STAY-EXTEND",
+      "case": "stay_change",
+      "when": {
+        "cues.extensionUntil": {
+          "exists": true
+        }
+      },
+      "because": "Extension request with an end date — check the same flat first, then alternatives",
+      "then": {
+        "tickets": [
+          {
+            "key": "extension_check",
+            "team": "guest_comm",
+            "title": "Check availability for the extension"
+          }
+        ]
+      }
+    }
+  ],
+  "guestMessages": {
+    "building_maintenance": "Hi {firstName}, you're right, and here is why: {buildingIssue} This is not a fault in your flat, so a technician cannot fix it. We are in contact with the building management and will update you by {nextUpdate}.",
+    "building_issue_checking": "Hi {firstName}, the heating and hot water in your building are run centrally by the building management. We are contacting them now and will update you by {nextUpdate}.",
+    "repair_organised": "Hi {firstName}, we are organising a technician now. {backupComfort}We will confirm the time by {nextUpdate}.",
+    "access_backup": "Hi {firstName}, sorry — the lock is not responding. Backup: {backup}. We stay with you until you are inside.",
+    "pre_arrival_backup": "Hi {firstName}, one thing before you arrive: if the apartment keypad does not open the door, the backup is: {backup}. You can reach us at any time, also at night.",
+    "wifi_steps": "Hi {firstName}, sorry about the internet. The router ({router}) is {routerLocation}. Please unplug it for 30 seconds and wait 5 minutes. If the internet light stays off, tell us and we check the line with the provider.",
+    "provider_outage": "Hi {firstName}, the provider reports an outage in your area, expected to be fixed by {eta}. It is not your router. We will check in after the fix and talk about the lost time.",
+    "correct_promise": "Hi {firstName}, a correction{timing}: the {amenity} is out of order right now ({amenityNote}). We are sorry for the wrong information earlier. We will tell you the nearest alternative and cover the cost.",
+    "house_rules_warning": "Hi {firstName}, we received a complaint about noise from your flat. The building has quiet hours ({quietHours}) and a guest limit of {maxGuests}. Please respect both — otherwise we have to end the stay.",
+    "smoke_detector": "Hi {firstName}, sorry about the beeping: the smoke detector has reached the end of its life. You may twist it off the ceiling mount to stop it. We replace it today and put the new one back up.",
+    "pet_declined": "Hi {firstName}, unfortunately pets are not allowed in {propertyName} (house rule and lease). You can cancel free of charge, or we look for a pet-friendly flat for you.",
+    "compensation_ack": "Hi {firstName}, you're right, and we are sorry it took this long. The team that decides compensation has your case and you will hear from us today."
+  }
+}
