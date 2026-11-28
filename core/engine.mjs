@@ -508,8 +508,8 @@ export class Engine {
     return opened;
   }
 
-  /** Bootstrap from the snapshot: unanswered guest messages of the last 24h become signals. */
-  bootstrap(situations = this.world.raw.situations) {
+  /** The snapshot's recent guest messages (last 24h) for the given situations, as signals in time order. */
+  bootstrapSignals(situations = this.world.raw.situations) {
     const w = this.world;
     const since = addMin(w.snapshotAt, -24 * 60);
     const situationByRsv = new Map(situations.flatMap((s) => s.refs.reservationResourceIds.map((r) => [r, s.id])));
@@ -519,11 +519,24 @@ export class Engine {
       for (const m of conv.messages) if (senderKind(m) === 'guest' && m.date >= since && m.date <= w.snapshotAt) msgs.push({ conv, m });
     }
     msgs.sort((a, b) => a.m.date.localeCompare(b.m.date));
-    for (const { conv, m } of msgs) {
-      this.ingest({ id: `MSG-${m.id.slice(0, 8)}`, at: m.date, kind: 'guest_message', by: 'guest', text: m.body, refs: { reservationResourceId: conv.reservationResourceId } }, { situationId: situationByRsv.get(conv.reservationResourceId) });
-    }
-    this.now = w.snapshotAt;
-    this.scan(w.snapshotAt);
+    return msgs.map(({ conv, m }) => ({
+      signal: { id: `MSG-${m.id.slice(0, 8)}`, at: m.date, kind: 'guest_message', by: 'guest', text: m.body, refs: { reservationResourceId: conv.reservationResourceId } },
+      opts: { situationId: situationByRsv.get(conv.reservationResourceId) },
+    }));
+  }
+
+  /** Bootstrap with the keyword classifier (sync). */
+  bootstrap(situations = this.world.raw.situations) {
+    for (const { signal, opts } of this.bootstrapSignals(situations)) this.ingest(signal, opts);
+    this.now = this.world.snapshotAt;
+    this.scan(this.world.snapshotAt);
+  }
+
+  /** Bootstrap through any (async) ingest function, e.g. the LLM understanding layer. */
+  async bootstrapWith(ingestFn, situations = this.world.raw.situations) {
+    for (const { signal, opts } of this.bootstrapSignals(situations)) await ingestFn(signal, opts);
+    this.now = this.world.snapshotAt;
+    this.scan(this.world.snapshotAt);
   }
 
   snapshot() {

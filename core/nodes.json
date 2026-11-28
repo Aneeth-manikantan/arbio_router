@@ -128,5 +128,33 @@
     "technician": 120,
     "building_mgmt": 60,
     "owner": 1440
+  },
+  "learning": {
+    "_about": "How the network learns from people. Every human resolution is recorded. Repeated (or explicitly taught) resolutions become learned answers, learned skills and learned rules. Low-risk ones activate automatically; risky ones stay proposed until a person approves.",
+    "minExamples": 2,
+    "teachAfterOne": true,
+    "autoActivateStepTypes": [
+      "message",
+      "handoff",
+      "job",
+      "set_priority"
+    ],
+    "neverAutoActivate": {
+      "nodes": [
+        "finops",
+        "owner"
+      ],
+      "reasons": [
+        "money_over_limit",
+        "owner_relationship",
+        "safety",
+        "public_statement"
+      ]
+    },
+    "answerMatch": {
+      "minSharedKeywords": 2,
+      "minJaccard": 0.25
+    },
+    "store": "learned/learned.json"
   }
 }

@@ -30,6 +30,11 @@ export class Node {
     } catch (e) {
       result = { outcome: 'human', reason: 'skill_error', brief: `Skill "${ticket.key}" failed: ${e.message}`, actions: [] };
     }
+    // Learned from people: if this node would escalate but colleagues already showed how to do it, do that instead.
+    if (result.outcome === 'human' && ctx.learner && ctx.runLearnedSkill) {
+      const learned = ctx.learner.matchSkill(ctx.world, ticket, ctx.incident);
+      if (learned) result = await ctx.runLearnedSkill(learned, ticket, ctx, result);
+    }
     for (const h of result.handoffs || []) if (!this.canHandOffTo(h.node)) throw new Error(`Node ${this.id} has no edge to ${h.node} (nodes.json)`);
     const s = this.state;
     s.counters[result.outcome === 'wait' ? 'waiting' : result.outcome === 'handoff' ? 'handoff' : result.outcome === 'human' ? 'human' : 'auto']++;

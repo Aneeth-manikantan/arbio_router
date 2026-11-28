@@ -24,6 +24,15 @@ for (const r of rules.rules) {
   if (r.then.guestMessage) ok(rules.guestMessages[r.then.guestMessage], `${r.id}: guest message template "${r.then.guestMessage}" missing`);
   ok(r.because, `${r.id}: missing "because" (every decision must be explainable)`);
 }
+// Learned items (from people) must also point at real nodes and skills.
+const learnedPath = new URL('../learned/learned.json', import.meta.url);
+const { existsSync, readFileSync } = await import('node:fs');
+if (existsSync(learnedPath)) {
+  const learned = JSON.parse(readFileSync(learnedPath, 'utf8'));
+  for (const r of learned.rules || []) for (const t of r.then.tickets) ok(skillOf(t.team, t.key), `learned ${r.id}: team "${t.team}" has no skill "${t.key}"`);
+  for (const k of learned.skills || []) for (const st of k.steps.filter((x) => x.type === 'handoff')) ok((cfg.nodes[k.team].edges || []).includes(st.node), `learned ${k.id}: ${k.team} has no edge to ${st.node}`);
+  console.log(`Learned: ${learned.answers?.length || 0} answers, ${learned.skills?.length || 0} skills, ${learned.rules?.length || 0} rules`);
+}
 const ruleIds = rules.rules.map((r) => r.id);
 ok(new Set(ruleIds).size === ruleIds.length, 'duplicate rule ids');
 const skills = Object.values(ROLE_MODULES).reduce((n, m) => n + Object.keys(m.skills).length, 0);

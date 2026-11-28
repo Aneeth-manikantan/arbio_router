@@ -68,5 +68,7 @@ export const cleaning = {
     },
     damage_check: (t) => handoff([{ node: 'finops', key: 'deposit_claim', title: 'Damage claim if the checkout photos show damage' }], 'Added a damage checklist with photos to the checkout cleaning'),
     move_cleaning: (t) => done(`Cleaning plan updated: ${t.title}`),
+    /** Generic job for the partner (used by learned skills and rules): send the instruction, it is done at the next visit. */
+    partner_job: (t, c) => done(`Job sent to ${c.dir.cleaningPartnerFor(c.incident.unitIds[0])}: ${t.title}`),
   },
 };

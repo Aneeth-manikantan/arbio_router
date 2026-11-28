@@ -11,6 +11,8 @@ import { fileURLToPath } from 'node:url';
 import { Node } from './node.mjs';
 import { directory } from './directory.mjs';
 import { local } from './engine.mjs';
+import { Learner } from './learning.mjs';
+import { deliver } from './roles/common.mjs';
 import { role as guestComm } from './roles/guest_comm.mjs';
 import { role as propertyManagement } from './roles/property_management.mjs';
 import { guestExperience, centralOps, finops, cleaning } from './roles/back_office.mjs';
@@ -25,7 +27,7 @@ export const ROLE_MODULES = { guest_comm: guestComm, pm: propertyManagement, gue
 const OPEN_STATES = ['open', 'needs_human', 'blocked', 'waiting_external'];
 
 export class Network {
-  constructor(engine, cfg = loadNetworkConfig(), { useLlm = false } = {}) {
+  constructor(engine, cfg = loadNetworkConfig(), { useLlm = false, learner, persistLearning = true } = {}) {
     this.engine = engine;
     this.store = engine.store;
     this.cfg = cfg;
@@ -33,6 +35,9 @@ export class Network {
     this.dir = directory(engine.world, engine.facts);
     this.nodes = Object.fromEntries(Object.entries(cfg.nodes).map(([id, conf]) => [id, new Node(id, conf, ROLE_MODULES[id], this.store)]));
     this.seenSignals = 0;
+    // Learning: what people did before becomes answers, skills and rules. Active learned rules join the rulebook.
+    this.learner = learner || new Learner(this.store, cfg, { persist: persistLearning });
+    this.syncLearnedRules();
     engine.on((e) => {
       if (e.type === 'ticket' && e.ticket.status === 'open') this.enqueue(e.ticket);
     });
@@ -63,6 +68,8 @@ export class Network {
       now: this.engine.now,
       cfg: this.cfg,
       useLlm: this.useLlm,
+      learner: this.learner,
+      runLearnedSkill: (learned, t, c, humanResult) => this.runLearnedSkill(learned, t, c, humanResult),
     };
   }
 
@@ -139,16 +146,62 @@ export class Network {
     }
   }
 
-  /** A person finished a needs_human ticket (UI / API / replayed event). */
-  async completeByHuman(ticketId, note = 'Done by a person') {
+  /** Put active learned rules into the engine's rulebook (once each), so the engine decides with them from now on. */
+  syncLearnedRules() {
+    const rules = this.engine.rulebook.rules;
+    for (const r of this.learner.activeRules()) if (!rules.some((x) => x.id === r.id)) rules.push(r);
+  }
+
+  /** Run the steps of a learned skill. Falls back to the human result if a step is not allowed for this node. */
+  async runLearnedSkill(learned, ticket, c, humanResult) {
+    const node = this.nodes[ticket.team];
+    if (learned.steps.some((st) => st.type === 'handoff' && !node.canHandOffTo(st.node))) return humanResult;
+    const vars = this.learner.variablesFor(c.world, c.incident);
+    const actions = [`Learned skill ${learned.id} (from ${learned.examples.length} human resolution(s)) instead of escalating (${humanResult.reason})`];
+    const handoffs = [];
+    for (const st of learned.steps) {
+      if (st.type === 'message') actions.push(await deliver(c, { key: `learned_${learned.id}`, text: this.learner.render(st.text, vars) }));
+      else if (st.type === 'job') actions.push(`Job: ${this.learner.render(st.text, vars)}`);
+      else if (st.type === 'handoff') handoffs.push({ node: st.node, key: st.key, title: st.title || st.key });
+      else if (st.type === 'set_priority') { c.incident.priority = st.priority; actions.push(`Priority set to ${st.priority}`); }
+    }
+    learned.uses = (learned.uses || 0) + 1;
+    this.learner.save();
+    return handoffs.length ? { outcome: 'handoff', handoffs, actions } : { outcome: 'auto', actions };
+  }
+
+  /**
+   * A person finished a needs_human ticket (UI / API / replayed event).
+   * resolution = { note, teach, actions: [{type:'message', text} | {type:'handoff', node, key, title} | {type:'job', text} | {type:'set_priority', priority}] }
+   * The actions are executed, and the learner turns the resolution into answers / skills / rules.
+   */
+  async completeByHuman(ticketId, resolution = {}) {
+    if (typeof resolution === 'string') resolution = { note: resolution };
     const t = this.ticket(ticketId);
     if (!t) return null;
-    this.engine.setTicket(t, { status: 'done' }, note);
+    const inc = this.engine.incidents.find((i) => i.id === t.incidentId);
+    const c = this.ctx(t);
+    const done = [];
+    for (const a of resolution.actions || []) {
+      if (a.type === 'message') done.push(await deliver({ ...c, useLlm: false }, { key: 'human_reply', text: a.text }));
+      else if (a.type === 'handoff') {
+        const sub = this.engine.upsertTicket(inc, { key: a.key, team: a.node, title: a.title || a.key, priority: t.priority }, `Handoff by a person from ${t.team} → ${a.node}`, null);
+        sub.parentTicketId = t.id;
+        this.store.push('bus', { at: this.engine.now, from: t.team, to: a.node, ticketId: sub.id, title: a.title || a.key, byHuman: true }, 'human handoff');
+        done.push(`Handed to ${a.node}: ${a.title || a.key}`);
+      } else if (a.type === 'job') done.push(`Job: ${a.text}`);
+      else if (a.type === 'set_priority') { inc.priority = a.priority; done.push(`Priority → ${a.priority}`); }
+    }
+    t.actions = [...(t.actions || []), ...done];
+    this.engine.setTicket(t, { status: 'done', resolvedBy: 'human' }, `Resolved by a person: ${resolution.note || done.join(' · ') || 'done'}`);
     const n = this.nodes[t.team];
     if (n) n.state.humanQueue = n.state.humanQueue.filter((id) => id !== t.id);
     this.unblock(t);
+    const learning = await this.learner.record({ world: this.engine.world, ticket: t, incident: inc, signals: this.engine.signals, resolution, now: this.engine.now, useLlm: this.useLlm });
+    for (const l of learning.learned) if (l.item) this.engine.log({ incidentId: inc.id, ticketId: t.id, change: `learned ${l.kind} ${l.item.id} (${l.item.status})`, reason: l.item.because || `From ${l.item.examples.length} human resolution(s)` });
+    this.syncLearnedRules();
     await this.process();
-    return t;
+    return { ticket: t, learning };
   }
 
   /** An incident closes when no work is open, the fix is confirmed or nothing needed fixing, and the guest is told. */

@@ -45,6 +45,18 @@ export const role = {
         if (a.needsWork?.length) return handoff([{ node: 'pm', key: 'buy_item', title: `Buy/borrow ${a.needsWork.join(', ')} for arrival` }], summary, extra);
         return done(summary, extra);
       }
+      // Learned from colleagues: a similar question was answered by a person before → reuse that answer.
+      const learned = c.learner?.matchAnswer(c.world, sig.text, c.incident.unitIds[0]);
+      if (learned) {
+        const vars = c.learner.variablesFor(c.world, c.incident);
+        const text = c.learner.render(learned.answer.template, vars);
+        learned.answer.uses++;
+        for (const m of c.incident.guestMessages) if (m.status === 'draft') m.status = 'superseded';
+        c.incident.guestMessages.push({ key: 'learned_answer', text, at: c.now, status: 'sent_auto', reservationId: r?.resourceId, via: `learned:${learned.answer.id}` });
+        c.incident.guestInformed = true;
+        c.learner.save();
+        return done(`Answered with learned answer ${learned.answer.id} (matched: ${learned.shared.join(', ')}): "${text.slice(0, 100)}…"`);
+      }
       const status = statusUpdate(c, r?.resourceId);
       if (status) {
         c.incident.guestMessages.push({ key: 'status_update', text: status.text, at: c.now, status: 'sent_auto', reservationId: r?.resourceId, via: 'status' });

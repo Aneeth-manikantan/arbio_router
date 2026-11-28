@@ -35,3 +35,14 @@ export function* replay(engine, events) {
     yield { type: 'event', event: ev, result };
   }
 }
+
+/** Async replay through any ingest function (e.g. LLM understanding). Same scan cadence as replay(). */
+export async function replayWith(engine, events, ingestFn, afterEach = async () => {}) {
+  let lastHour = null;
+  for (const ev of events) {
+    const hour = ev.signal.at.slice(0, 13);
+    if (hour !== lastHour) { engine.scan(ev.signal.at); lastHour = hour; }
+    await ingestFn(ev.signal, { situationId: ev.situationId, fallback: ev.fallback });
+    await afterEach(ev);
+  }
+}

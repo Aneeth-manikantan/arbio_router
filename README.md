@@ -7,25 +7,28 @@ There are no installs: it runs on plain Node 20. The data is read from `../arbio
 ```bash
 node scripts/check-world.mjs                  # data loads, joins and inheritance resolve
 node scripts/check-config.mjs                 # every rule's ticket has a skill on its node; edges/templates valid
-node scripts/replay-hero.mjs --quiet          # replay the whole day (14 situations): incidents, node stats, human queue, hero checks
-node scripts/replay-hero.mjs --only=S04,S02   # full decision log for chosen situations
+node scripts/replay-hero.mjs --quiet --live   # replay the whole day (14 situations) through the live LLM: node stats, human queue, hero checks
+node scripts/replay-hero.mjs --only=S04,S02   # full decision log for chosen situations (add --live for the LLM)
 node scripts/test-scenarios.mjs               # 8 NEW conversations through the live LLM (Bedrock)
-node scripts/test-scenarios.mjs --no-llm      # same, offline (keywords + playbooks)
+node scripts/test-learning.mjs                # people resolve tickets → network learns answers, skills, rules
 node scripts/inspect-state.mjs nodes.pm metrics views.guests   # read any state variable after the replay
 ```
 
-The `.env` file is git-ignored. It holds `BEDROCK_LLM_MODEL_ID`, `AWS_BEARER_TOKEN_BEDROCK` and `Runtime_endpoint`; it currently points to Qwen3-235B on Bedrock, eu-central-1. If it's missing, or `LLM_OFF=1` is set, everything falls back to deterministic keywords and playbooks.
+The `.env` file is git-ignored. It holds `BEDROCK_LLM_MODEL_ID`, `AWS_BEARER_TOKEN_BEDROCK` and `Runtime_endpoint`; it currently points to Qwen3-235B on Bedrock, eu-central-1.
+
+We test and report the **live** mode. The offline path (keywords + playbooks) stays in the code only as a safety net: if Bedrock times out or the token expires during a demo, the system degrades instead of stopping. `LLM_OFF=1` or `--no-llm` forces it.
 
 ---
 
 ## 1. What we built
 
-**Latest results** (Qwen3 for the live run):
+**Latest live results** (Qwen3-235B on Bedrock; full details in [Test results](#test-results-live)):
 
 | Run | Result |
 |---|---|
-| Replay of the 14 situations (offline) | 83% of node tasks automatic (74 of 89); 15 go to a person, each with a stated reason; all 11 hero checks pass |
-| 8 new sample conversations (live LLM) | 88% automatic (23 of 26). One message with three problems was split into three cases, and replies came in the guest's language (ES, IT, DE) |
+| Replay of all 14 situations | **85%** of node tasks automatic (76 of 89); 13 go to a person, each with a stated reason; **11/11 hero checks pass** |
+| 8 new conversations (not in the data pack) | **88%** automatic (23 of 26); a message with three problems was split into three cases; replies in the guest's language (ES, IT, DE) |
+| Learning loop | Learned answer reused for the 3rd guest; a skill taught once removed the next escalation; a risky lesson stayed proposed until approved |
 
 **What gets caught from the data alone.** No situation is hardcoded anywhere:
 - **Building, not flat:** the heating-maintenance email is linked to the front building. The cold shower becomes a building incident, no technician is sent, and a guest arriving tonight in the same building is warned (S04, S02).
@@ -41,23 +44,156 @@ The `.env` file is git-ignored. It holds `BEDROCK_LLM_MODEL_ID`, `AWS_BEARER_TOK
 
 ## 2. Architecture
 
+### 2.0 System overview
+
+```mermaid
+flowchart TB
+    subgraph IN["Signals"]
+        G["Guest messages<br/>Airbnb · Booking · WhatsApp · email"]
+        E["Ops emails<br/>building mgmt · owners · technicians"]
+        D["Device events<br/>smart locks · batteries"]
+        C["Clock<br/>replay or live time"]
+    end
+
+    subgraph UND["1 · Understand"]
+        CL["LLM classifier<br/>case type · cues · split multi-problem messages"]
+        KW["Keyword fallback<br/>if Bedrock is unavailable"]
+    end
+
+    subgraph KNOW["2 · Know"]
+        W["World loader<br/>units ← building ← property ← city<br/>bookings · locks · jobs · people"]
+        F["Facts<br/>from emails and knowledge<br/>+ derived: broken amenities, weak batteries,<br/>double bookings, repeat repairs, contradictions"]
+        DIR["Directory<br/>technicians · owners · building mgmt<br/>on-call · limits · spares"]
+    end
+
+    subgraph DEC["3 · Decide"]
+        R["Rulebook as data<br/>rules.json + learned rules"]
+        EN["Engine<br/>incidents · tickets · scope promotion<br/>proactive scan · because trace"]
+    end
+
+    subgraph NET["4 · Act: team-node network"]
+        OR["Orchestrator<br/>routes each ticket to its team node"]
+        GC["Guest Communication"]
+        PM["Property Management"]
+        GE["Guest Experience"]
+        CO["Central Ops"]
+        FO["FinOps"]
+        CP["Cleaning partner"]
+        EXT["External nodes<br/>technician · building mgmt · owner"]
+    end
+
+    subgraph OUT["Outcomes"]
+        A["auto<br/>done by the node"]
+        H["handoff<br/>sub-ticket to a neighbour node"]
+        WT["wait<br/>until the external party replies<br/>or the deadline passes"]
+        HU["human<br/>only for a listed reason<br/>with a 30-second brief"]
+    end
+
+    REPLY["Guest reply<br/>LLM in guest language<br/>+ promise guard, template fallback"]
+    LEARN["Learning loop<br/>human resolutions → learned answers,<br/>skills and rules"]
+    STORE[("Shared state store<br/>clock · facts · signals · incidents · tickets<br/>history · bus · nodes.* · views · metrics · learning")]
+
+    IN --> UND
+    CL -. "on error" .-> KW
+    UND --> EN
+    W --> F
+    F --> EN
+    R --> EN
+    EN --> OR
+    OR --> GC & PM & GE & CO & FO & CP
+    PM --> EXT
+    GC & PM & GE & CO & FO & CP & EXT --> OUT
+    H --> OR
+    A --> REPLY
+    HU -->|"person resolves"| LEARN
+    LEARN -->|"learned rules"| R
+    LEARN -->|"learned skills and answers"| NET
+    DIR -.-> NET
+    EN <--> STORE
+    NET <--> STORE
+    LEARN <--> STORE
 ```
-            signals: guest message · email · phone/technician note · device event · clock
-                                          │
-                       understand.mjs (LLM CLASSIFIER, keyword fallback)
-                                          │
-   facts.mjs ──► engine.mjs ── rules.json (rulebook as data) ──► incidents + tickets
-   (emails, knowledge, devices,          │                        (decision + "because" trace)
-    contradictions, history)             ▼
-                                network.mjs (orchestrator)
-             ┌──────────┬───────────┬─────┴──────┬───────────┬─────────┐
-         guest_comm     pm     guest_experience central_ops  finops  cleaning      ← team nodes
-             │          │                                                          (core/roles/*.mjs)
-             │          ├──► technician · building_mgmt · owner                    ← external nodes (wait)
-             ▼          ▼
-       auto | handoff (along edges) | wait (external reply / deadline) | human (listed reason + brief)
-                                          │
-                     state.mjs: the shared store that everything reads and writes
+
+### 2.0.1 How the team nodes connect
+
+Edges come from `nodes.json`. A node can only hand work to a node it has an edge to.
+
+```mermaid
+flowchart LR
+    GC["Guest Communication<br/>front door, owns the guest"]
+    PM["Property Management<br/>physical work, owners"]
+    GE["Guest Experience<br/>compensation · reviews"]
+    CO["Central Ops<br/>calendar · moves"]
+    FO["FinOps<br/>refunds · payment links"]
+    CP["Cleaning partner"]
+    T["Technician"]
+    BM["Building management"]
+    OW["Owner"]
+
+    GC --> PM & GE & CO & CP & FO
+    PM --> T & BM & OW & CP & GC
+    GE --> FO & GC
+    CO --> CP & GC & FO
+    FO --> GE
+    CP --> PM & CO & FO
+    T --> PM
+    BM --> PM
+    OW --> PM
+```
+
+### 2.0.2 One message, end to end
+
+This is the "boiler fails again, toddler is freezing" thread from the live test.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor Guest
+    participant U as Understand (LLM)
+    participant EN as Engine + rulebook
+    participant GC as Guest Comm node
+    participant PM as Property Mgmt node
+    participant OW as Owner node
+    participant GE as Guest Experience node
+    participant FO as FinOps node
+    participant P as Person (on call)
+
+    Guest->>U: "Boiler shows F.28 again, 15 °C, toddler freezing"
+    U->>EN: heating_hot_water · cues: child, health, failedFix
+    EN->>EN: own boiler + child + repeat facts + quote over owner limit<br/>→ URGENT, flags repeat_issue and owner_consent_required
+    EN->>GC: keep_guest_warm
+    GC-->>Guest: "Working on a technician, use the heater in the hallway cupboard" (LLM-written, promise-checked)
+    EN->>PM: book_technician (heating)
+    PM->>P: phone_call_external — technician by city and specialty, owner limit, quote (brief)
+    EN->>PM: owner_consent
+    PM->>OW: written consent request → wait (chase after 24 h)
+    Note over EN: Later: technician note "part arrives Monday, no safe fix"
+    EN->>GE: compensation (fix failed)
+    GE->>FO: within limit → execute_refund
+    FO-->>Guest: refund confirmation
+    Guest->>U: "It works again now"
+    U->>EN: resolved
+    EN->>EN: cancel the technician and move tasks → confirm_close
+```
+
+### 2.0.3 Ticket lifecycle
+
+```mermaid
+stateDiagram-v2
+    [*] --> open: rule creates the ticket
+    open --> done: node skill succeeds (auto)
+    open --> done: handoff, and a sub-ticket opens on a neighbour node
+    open --> waiting_external: request sent to technician / building mgmt / owner
+    open --> needs_human: listed reason (with brief)
+    open --> blocked: waits for another ticket
+    blocked --> open: blocker done
+    waiting_external --> done: reply signal arrives
+    waiting_external --> needs_human: deadline passed (external_no_response)
+    needs_human --> done: person resolves it → the learning loop records it
+    open --> cancelled: guest confirms fixed / rule cancels
+    needs_human --> cancelled: no longer needed
+    done --> [*]
+    cancelled --> [*]
 ```
 
 **Principle:** the LLM reads language, and the rulebook plus the node skills decide. Every decision and every ticket change is logged with a human-readable reason.
@@ -78,6 +214,7 @@ There is one state tree. The engine, the nodes, the replay clock, the scripts an
 | `nodes.<id>` | Per-node state variables: `status`, `inbox[]`, `waiting[]`, `humanQueue[]`, `counters{auto, handoff, human, waiting}`, `lastAction`, `skills[]`, `edges[]`, `limits` |
 | `views.guests / units / buildings` | Derived per guest, flat and building: open and closed incidents, messages, flags |
 | `metrics` | Automation rate, human queue per node, open work by priority and by node, handoffs |
+| `learning.resolutions / answers / skills / rules` | Everything people taught the network, with status (active/proposed), scope, examples and uses |
 
 The store's API:
 - **Read:** `store.get('nodes.pm.humanQueue')`, `store.select(fn)`
@@ -133,6 +270,148 @@ Rules are data: `case` + `when` (conditions over `unit.*`, `guest.*`, `cues.*`, 
 - If the system fails on a case, fix the general instruction, the rule, the skill or the data — never add the case's wording to a prompt.
 - `scripts/test-scenarios.mjs` uses new messages that aren't in the data pack, to check that the system generalises.
 
+### 2.5 Learning loop (`core/learning.mjs`): the network learns from people
+
+Whenever a person resolves a `needs_human` ticket, they say what they did:
+
+```js
+await network.completeByHuman(ticketId, {
+  note: 'Cleaner has spare batteries and is in the building today',
+  teach: true,                                   // "do this automatically next time"
+  actions: [
+    { type: 'message', text: 'Hi Henrik, the closest gym is …' },          // reply to the guest
+    { type: 'handoff', node: 'cleaning', key: 'partner_job', title: '…' }, // work for another node
+    { type: 'job', text: '…' },                                            // something done outside the system
+    { type: 'set_priority', priority: 'high' },
+  ],
+});
+```
+
+The actions are carried out. The resolution is then recorded in the shared state (`learning.resolutions`) and in `learned/learned.json`, and generalised:
+- Values from the case become template variables: guest name, flat, property, city, wifi name and password, dates.
+- If a code is left in the text, the lesson only holds for that flat. Otherwise it holds for the property, or the city when the examples come from different properties.
+- Conditions are the cues and fact tags that all examples share.
+- With the LLM on, the `LEARNER` prompt adds intent keywords (so differently worded questions match) and checks whether the resolution is reusable.
+
+When the same ticket was resolved the same way **`minExamples` times** (or once with `teach: true`), the network creates one of three kinds of lesson:
+
+| Lesson | What it is | Used where |
+|---|---|---|
+| **Learned answer** (`L-ANS-…`) | A guest question no data source could answer, plus the person's reply as a template | `answer_guest` checks learned answers before escalating, so the next guest in scope gets it automatically |
+| **Learned skill** (`L-SKL-…`) | A node escalated a ticket type; the person's steps (message, handoff, job) | `Node.handle`: if the node would go to a person and a learned skill matches, the node runs those steps instead |
+| **Learned rule** (`L-RULE-…`) | People keep adding the same follow-up work to a kind of case | Added to the engine's rulebook, so the work is created up front. It shows up as a fired rule with a "Learned from N human resolution(s)" reason |
+
+**Safety:**
+- Messages, handoffs, jobs and priority changes activate automatically.
+- A lesson stays **proposed** until a person approves it (`learner.approve(id)`) if it involves FinOps or the owner, or comes from a money, owner, safety or public-statement escalation.
+- `check-config` also checks learned rules and skills: the skills must exist and the edges must be allowed.
+
+Demo: `node scripts/test-learning.mjs`:
+- **A.** Two people answer a "gym nearby?" question. The third guest at the same property gets the answer automatically; a guest in Vienna does not.
+- **B.** A person teaches once that the cleaner swaps lock batteries. The next battery alert is handled with no person, through the learned skill and the learned rule.
+- **C.** A lesson about a public statement stays proposed until approved.
+
+---
+
+## Test results (live)
+
+Run on **28 Nov 2026** against Qwen3-235B (`qwen.qwen3-235b-a22b-2507-v1:0`) on Bedrock, eu-central-1. To reproduce: `node scripts/check-world.mjs && node scripts/check-config.mjs && node scripts/replay-hero.mjs --quiet --live && node scripts/test-scenarios.mjs && node scripts/test-learning.mjs`.
+
+### Summary
+
+| Suite | What it tests | Result |
+|---|---|---|
+| `check-world` | Counts match `_meta.json`; every reservation, conversation, access code and situation reference resolves; inheritance (check-in steps 1–4, heating type, shared building) | ✅ **28 / 28 checks** |
+| `check-config` | Every rule's ticket has a skill on its node; edges and templates exist; learned items are valid | ✅ **0 problems**: 9 nodes, 52 skills, 37 rules, 12 templates |
+| `replay-hero --live` | The whole day: snapshot bootstrap + all 73 timed events of the 14 situations, through the live LLM | ✅ **11 / 11 hero checks**, 85% automatic, 145 s, 64 live classifications |
+| `test-scenarios` (live) | 8 new conversations, not from the data pack, including multi-step threads | ✅ **88% automatic** (23 auto / 3 human), all 8 behave as expected |
+| `test-learning` (live) | Learned answers, skills and rules from human resolutions; scope; approval of risky lessons | ✅ all 3 learning modes work; scope respected; risky lesson proposed → approved |
+
+### Full replay of the 14 situations (live)
+
+| Metric | Value |
+|---|---|
+| Incidents opened | 37 (19 fully closed by the end of the replay: fix confirmed + guest told) |
+| Tickets (node tasks) | 89: **76 automatic (85%)**, 13 to a person |
+| Node-to-node handoffs | 23 |
+| Proactive alerts | Outdated wifi knowledge (router replaced), wrong washing-machine promise by the auto-reply |
+
+| Node | Automatic | To a person |
+|---|---|---|
+| Guest Communication | 35 | 4 |
+| Property Management | 5 | 7 |
+| Guest Experience | 7 | 1 |
+| Central Ops | 3 | 0 |
+| FinOps | 12 | 0 |
+| Cleaning partner | 12 | 0 |
+
+**Why a person was needed (13):**
+
+| Reason | Count |
+|---|---|
+| Someone has to go to the flat | 4 |
+| No free flat or option found | 3 |
+| Phone call to an outside party | 2 |
+| Public statement | 2 |
+| Outside party didn't reply in time | 1 |
+| Knowledge edit needs approval | 1 |
+
+There are **0** escalations for a missing skill or a failed skill.
+
+**Hero checks (11/11 pass):**
+
+| Situation | Check |
+|---|---|
+| S04 cold shower | Becomes a building incident |
+| S04 + S02 | Daniel (Studio 11, arrives tonight) is part of the same building incident |
+| S04 | No technician sent (the building's heating, not Arbio's) |
+| S01 boiler | Urgent (child + cold) |
+| S01 | Repeat issue + owner consent required (quote 4,380 EUR > 300 EUR limit) |
+| S01 | Move offered |
+| S09 wifi | Outdated knowledge flagged |
+| S09 | Case confirmed fixed when the guest says "It is back" |
+| S05 | Wrong washing-machine promise caught and correction drafted before the 15:00 arrival |
+| S08 | Double booking in Kanalblick 1.2 detected (not mentioned anywhere in the docs) |
+| S08 / S05 | Door-code change pushed to check-in guides and guests staying across the change |
+
+### New conversations (live)
+
+| # | Scenario | Understood as | Outcome |
+|---|---|---|---|
+| 1 | Wifi password question; old network name doesn't work | wifi | Answer with the **current** network from the newest repair record; outdated knowledge flagged → knowledge edit for approval |
+| 2 | One message: towels missing, washing machine broken, garage remote | cleaning + amenity + parking (**split into 3 cases**) | Re-clean dispatched, wrong promise corrected, garage instructions; one combined reply in **Spanish** |
+| 3 | Thread: boiler fails → technician "part on Monday" → "move or money back" → "works again" | heating, with child / health / failedFix → wantsRefund → resolved | Urgent; technician call (person); owner consent sent and waited on; compensation **only after** the fix failed; refund paid; repair and move tasks **cancelled** when fixed |
+| 4 | Night lock-out, keypad blinks red | access (night) | Backup key box sent automatically; key-return check added to the next cleaning |
+| 5 | Italian family: cot + high chair | item request (+ parking) | Cot from storage in the building, high chair ordered by PM; reply in **Italian** matches the plan |
+| 6 | Dog in a no-pets building | pet request | Declined with free cancellation offered |
+| 7 | Cold shower in the front building | heating | Building incident from the maintenance email, no technician; building management asked by email and waited on |
+| 8 | Past guest wants compensation, threatens a review | compensation | Amount computed from rules (not from the threat), paid by FinOps, guest told |
+
+**LLM quality signals:**
+
+| Signal | Value |
+|---|---|
+| Classifier latency | avg **1.7 s**, max 2.4 s per message |
+| Replies written by the LLM | 5, plus 3 support answers grounded in the flat's data |
+| Replies blocked by the promise guard | **1**: the LLM added dates ("30.11", "01.12") that were not in the decision, so the approved template was sent instead |
+
+### Learning loop (live)
+
+| Step | Result |
+|---|---|
+| A · Two different guests ask about a gym and people answer | 1st: "seen 1/2"; 2nd: **learned answer `L-ANS` [active]**, scoped to the property |
+| A · A 3rd guest at the same property asks, worded differently | **Answered automatically** with the learned answer and their own name |
+| A · A guest in Vienna asks the same | Not answered with the Berlin answer (scope respected) → person |
+| B · A person teaches once: "the cleaner swaps lock batteries" | **Learned skill `L-SKL` + learned rule `L-RULE` [active]** |
+| B · The next battery alert, another flat | Rule `L-RULE` fires; PM runs the learned skill instead of escalating; cleaning job auto-created → **0 people** |
+| C · A person teaches a public-statement resolution | Learned skill stays **proposed**; active only after `approve()` |
+
+### Known limitations seen in testing
+
+- The external-wait deadlines are placeholders, so in the long replay one owner request escalated to a person (`external_no_response`) after 24 h without a reply.
+- Two situations need a person because the data has no free flat for the family's nights. That's correct behaviour, but it means a hotel decision by a person.
+- Technician notes are classified by the engine (keyword path), not the LLM. They come from partners, not guests.
+
 ---
 
 ## 3. How to maintain it
@@ -144,6 +423,7 @@ Rules are data: `case` + `when` (conditions over `unit.*`, `guest.*`, `cues.*`, 
 | Change limits, edges, wait times or human reasons | `nodes.json` | `check-config` |
 | Add a contact, technician or owner | Data (people / property contacts); `directory.mjs` finds it | — |
 | Add knowledge the system should use | Add a fact to `facts.extracted.json` (or run the `FACT_EXTRACTOR` prompt on the source) | `replay-hero` |
+| Review what the network learned | `learned/learned.json` or `store.get('learning')`; approve proposed lessons with `learner.approve(id)`; delete a bad lesson from the file | `check-config`, `test-learning` |
 | Change a guest message | The template in `rules.json → guestMessages`, using variables from `engine.messageVars` (all data-derived) | `test-scenarios` |
 | Improve understanding | General definitions in `prompts.mjs`; keyword fallback in `classify.mjs` | `test-scenarios` (with and without `--no-llm`) |
 
@@ -152,11 +432,32 @@ Things to watch:
 - Tickets of type `fix_knowledge`. The system drafts the fixes; a person approves them.
 - `guardRejected` on guest messages, which means the LLM tried to promise something not in the decision. If it happens often, tighten `GUEST_REPLY`, but generally, never for one case.
 
-**Assumptions to confirm with the Arbio mentors:**
-- compensation percentages and money limits (`nodes.json → compensation`, `limits`)
-- external wait times
-- whether early check-in is free or paid
-- how long an empty flat stays blocked after a move
+### ⚠️ Placeholder values: not confirmed, must be checked with Arbio before real use
+
+These numbers and behaviours are **our assumptions**, chosen so the system runs. They are **not Arbio policy**. Each one is a single value in one file, so changing it later is a one-line edit.
+
+| Value (placeholder) | Where | What it controls |
+|---|---|---|
+| Compensation **10% / 20% / 35% / 50%** of the nightly rate per affected night (low / medium / high / urgent) | `nodes.json → compensation.pctPerNight` | How much a guest gets back |
+| Severity per case (heating = high, wifi = medium, amenity = low, pests = refund of remaining nights, parking = refund of the paid extra) | `nodes.json → compensation.byCase` | Which percentage applies |
+| Affected nights = **1** unless known | `roles/common.mjs → compensation()` | Duration in the compensation formula |
+| Guest Communication may compensate up to **50 EUR** | `nodes.json → nodes.guest_comm.limits` | Above this, hand to Guest Experience |
+| Guest Experience may approve up to **300 EUR** | `nodes.json → nodes.guest_experience.limits` | Above this, a senior person and Finance decide |
+| Response times: urgent **30 min**, high **2 h**, medium **same working day (18:00)**, low **24 h**; evenings and weekends roll to **next working day 12:00** | `rules.json → sla`, `engine.dueAt()` | Ticket due times (HOW_WE_WORK only says "at once / 2 h / same day / 24 h") |
+| Wait for external replies: technician **2 h**, building management **1 h**, owner **24 h** | `nodes.json → externalWaitMinutes` | When a person must phone and chase |
+| Lock battery "low" at **≤ 20%**; act if a guest arrives within **24 h** | `facts.mjs → LOW_BATTERY`, rule `R-LOCK-BATTERY-ARRIVAL` | Proactive battery alerts |
+| Knowledge "old" after **365 days**; repeat issue = same topic within **60 days** | `facts.mjs → STALE_DAYS`, repeat window | Outdated-knowledge and repeat-issue flags |
+| Door-code changes handled **7 days** ahead; affected bookings up to **3 days** after the change | `engine.scan()` | Proactive code updates |
+| Late check-out is **paid by payment link** when no same-day arrival; early check-in is **not charged** | `roles/guest_comm.mjs → check_cleaning_plan` | Arbio's own pages disagree on whether early check-in is free |
+| PM can **buy missing items** (cot, high chair…) from petty cash without approval | `roles/property_management.mjs → buy_item` | Item requests |
+| Refunds "show within **5 business days**" | `roles/back_office.mjs → execute_refund` | Text in the refund message |
+| Replacement flat = same city and **enough max occupancy** (bed types and category not checked yet) | `roles/common.mjs → findReplacement()` | Moves and double bookings |
+| How long an empty flat stays blocked after a move | not modelled | Arbio's own pages disagree |
+| Learning: **2** identical human resolutions (or **1** marked "teach") create a lesson; answers match on **≥ 2 shared keywords** or **≥ 25%** overlap | `nodes.json → learning` | How fast the network learns |
+| Facts from emails and knowledge are a **hand-checked cache** in LLM output format, not yet produced by the LLM extractor | `core/facts.extracted.json` | What the engine "knows" from free text |
+| Time zone fixed at **+01:00** (winter time, Berlin and Vienna) | `engine.mjs → OFFSET_MS` | Times after a daylight-saving change |
+
+Questions for the mentors are in the team guide, §11.
 
 ---
 
@@ -169,10 +470,7 @@ Things to watch:
   - The store can move to Postgres or Redis using the same paths. `subscribe` maps onto realtime channels or SSE.
   - LLM calls are per signal, per support answer and per reply, so they can be cached, batched, or sent to a cheaper model for classification.
 - **Node agents:** for open-ended tasks, a node can hand a task to an LLM agent using `nodeAgentPrompt(nodeId, cfg, skills)`. That agent can return only the same four outcomes, so the network contract stays the same.
-- **Learning loop:**
-  - Human resolutions (`completeByHuman`) and overrides are logged.
-  - Repeated human handling of the same ticket key means a skill should be written.
-  - Repeated overrides of a rule mean a rule change should be proposed. A person approves it (`rule_change_approval`).
+- **Learning loop:** built (section 2.5). Next steps: an approval screen for proposed lessons; a lesson that keeps getting overridden is retired; the shared `learned.json` moves to the database so every instance learns from every person.
 - **Next steps:** a UI showing the node graph, ticket board and replay clock, live-updated by subscribing to the store. LLM fact extraction across all emails and knowledge. A guest status page from `views.guests`.
 
 ---
@@ -199,5 +497,7 @@ core/
   prompts.mjs       all LLM prompts + output schemas
   llm.mjs           Bedrock Converse client (bearer token, structured output)
   replay.mjs        replay clock over situations' timed events
-scripts/            check-world, check-config, replay-hero, test-scenarios, inspect-state
+  learning.mjs      learning loop: human resolutions → learned answers, skills, rules
+scripts/            check-world, check-config, replay-hero, test-scenarios, test-learning, inspect-state
+learned/            learned.seed.json (empty start); learned.json is written as people teach the network
 ```

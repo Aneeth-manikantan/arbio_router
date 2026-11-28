@@ -290,4 +290,41 @@ Prefer auto. Escalating something your skills can do is a failure; acting outsid
 Use only names, numbers, codes and amounts that appear in the task, the facts or the data — never invent them.`;
 }
 
-export const PROMPTS = { CLASSIFIER, FACT_EXTRACTOR, GUEST_REPLY, SUPPORT_ANSWER, nodeAgentPrompt };
+// ---------------------------------------------------------------- learner
+export const LEARNER = {
+  system: `${SHARED_CONTEXT}
+
+You help the system learn from how a colleague resolved a case. You receive the guest's question (if any), what the
+colleague did, and the list of template variables available. Produce a reusable, general version.
+
+Rules:
+- intentKeywords: 3–8 lowercase keywords (in English and in the question's language) that describe what the guest asked
+  about, so that differently worded questions about the same topic match. Use the topic, not words specific to this guest,
+  flat or date.
+- template: the colleague's reply rewritten so it works for any guest in the same situation. Replace guest-, flat- and
+  date-specific values with the given {variables}. Keep every fact the colleague stated; do not add new facts, times,
+  amounts or promises.
+- scopeAdvice: "flat" if the reply only holds for this flat (it contains codes, flat-specific locations or prices),
+  "city" if it holds for any flat in the same city, "global" if it holds everywhere.
+- If the colleague's resolution was a one-off exception (goodwill, an unusual favour), set reusable=false.`,
+  user: ({ resolution, variables }) => `Guest question: ${resolution.question || '(none)'}
+Case type: ${resolution.caseType}
+What the colleague did:
+${resolution.steps.map((s) => `- ${s.type}${s.node ? ` → ${s.node}:${s.key}` : ''}${s.text ? `: ${s.text}` : ''}${s.priority ? `: ${s.priority}` : ''}`).join('\n')}
+Colleague's note: ${resolution.note || '—'}
+Available variables: ${variables.map((v) => `{${v}}`).join(', ')}`,
+  schema: {
+    type: 'object',
+    additionalProperties: false,
+    required: ['intentKeywords', 'template', 'scopeAdvice', 'reusable'],
+    properties: {
+      intentKeywords: { type: 'array', items: { type: 'string' } },
+      template: { type: 'string' },
+      scopeAdvice: { type: 'string', enum: ['flat', 'city', 'global'] },
+      reusable: { type: 'boolean' },
+    },
+  },
+  effort: 'low',
+};
+
+export const PROMPTS = { CLASSIFIER, FACT_EXTRACTOR, GUEST_REPLY, SUPPORT_ANSWER, LEARNER, nodeAgentPrompt };

@@ -1,17 +1,25 @@
 // Headless replay: bootstrap from the 10:00 snapshot, replay all timed events, print the log, assert hero transitions.
-// Usage: node scripts/replay-hero.mjs [--quiet] [--only S04,S02]
+// Usage: node scripts/replay-hero.mjs [--quiet] [--only=S04,S02] [--live]   (--live: LLM understanding, support answers and replies via Bedrock)
 import { loadWorld } from '../core/world.mjs';
 import { Engine, local } from '../core/engine.mjs';
-import { timeline, replay } from '../core/replay.mjs';
+import { timeline, replay, replayWith } from '../core/replay.mjs';
+import { ingestSmart } from '../core/understand.mjs';
+import { llmAvailable, llmConfig } from '../core/llm.mjs';
 import { Network } from '../core/network.mjs';
 
 const args = process.argv.slice(2);
 const quiet = args.includes('--quiet');
+const live = args.includes('--live');
 const only = args.find((a) => a.startsWith('--only'))?.split('=')[1]?.split(',');
 
 const world = loadWorld();
 const engine = new Engine(world);
-const network = new Network(engine);
+if (live && !llmAvailable()) { console.error('--live needs BEDROCK_LLM_MODEL_ID and AWS_BEARER_TOKEN_BEDROCK in .env'); process.exit(2); }
+const network = new Network(engine, undefined, { useLlm: live, persistLearning: false });
+const t0 = Date.now();
+let llmCalls = 0;
+const smart = async (sig, opts) => { const r = await ingestSmart(engine, sig, opts); if (r.classified.by === 'llm') llmCalls++; return r; };
+console.log(`Mode: ${live ? `LIVE (${llmConfig().modelId})` : 'offline (keywords + playbooks)'}`);
 const situations = only ? world.raw.situations.filter((s) => only.includes(s.id)) : world.raw.situations;
 
 engine.on((e) => {
@@ -21,13 +29,19 @@ engine.on((e) => {
 });
 
 console.log('== Bootstrap from snapshot (10:00) ==');
-engine.bootstrap(situations);
+if (live) await engine.bootstrapWith(smart, situations); else engine.bootstrap(situations);
 await network.process();
 console.log('\n== Replay ==');
-for (const step of replay(engine, timeline(world, { situations }))) {
-  await network.process();
-  if (!quiet && step.type === 'event') console.log(`\n▶ ${local(step.event.signal.at)} ${step.event.situationId} ${step.event.signal.kind} — ${step.event.signal.text.slice(0, 100)}`);
+const printEv = (ev) => { if (!quiet) console.log(`\n▶ ${local(ev.signal.at)} ${ev.situationId} ${ev.signal.kind} — ${ev.signal.text.slice(0, 100)}`); };
+if (live) {
+  await replayWith(engine, timeline(world, { situations }), smart, async (ev) => { await network.process(); printEv(ev); });
+} else {
+  for (const step of replay(engine, timeline(world, { situations }))) {
+    await network.process();
+    if (step.type === 'event') printEv(step.event);
+  }
 }
+console.log(`\nRuntime: ${Math.round((Date.now() - t0) / 1000)} s${live ? `, ${llmCalls} LLM classifications` : ''}`);
 
 const inc = engine.incidents.filter((i) => i.status !== 'closed' || !i.mergedInto);
 console.log(`\n== Summary: ${engine.incidents.length} incidents (${engine.incidents.filter((i) => i.mergedInto).length} merged), ${engine.tickets.length} tickets, ${engine.alerts.length} alerts ==`);
