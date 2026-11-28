@@ -33,6 +33,13 @@ export function gatherSources(world, facts, unitId, at) {
 // ---------------- offline playbooks ----------------
 // Each: match(question) → answer(sources, ctx) → { canAnswer, answer, sourceIds, outdatedSources?, actions? }
 const find = (src, pred) => src.find(pred);
+/** Only the sentences of a source that are about the topic — plain text, no markdown, no unrelated sections. */
+export function excerpt(text, re, max = 3) {
+  const plain = String(text || '').replace(/^[^:]{0,80}:\s*/, '').replace(/#+\s*/g, '').replace(/\*\*/g, '').replace(/(^|\n)\s*[-*]\s+/g, '$1');
+  const parts = plain.split(/(?<=[.!?])\s+|\n+/).map((x) => x.trim()).filter(Boolean);
+  const hits = parts.filter((x) => re.test(x));
+  return (hits.length ? hits : parts).slice(0, max).join(' ');
+}
 const PLAYBOOKS = [
   {
     intent: 'amenity_question',
@@ -80,7 +87,7 @@ const PLAYBOOKS = [
       const p = find(src, (s) => s.id === 'parking');
       const g = find(src, (s) => s.kind === 'knowledge' && /garage/i.test(s.text));
       if (!p && !g) return { canAnswer: false, missing: 'No parking information for this building', answer: '', sourceIds: [] };
-      return { canAnswer: true, answer: [p?.text, g?.text.replace(/^[^:]+:\s*/, '')].filter(Boolean).join(' '), sourceIds: [p?.id, g?.id].filter(Boolean) };
+      return { canAnswer: true, answer: [p?.text, g && excerpt(g.text, /garage|remote|entry|press|space/i, 4)].filter(Boolean).join(' '), sourceIds: [p?.id, g?.id].filter(Boolean) };
     },
   },
   {
@@ -89,7 +96,7 @@ const PLAYBOOKS = [
     answer: (src) => {
       const c = find(src, (s) => s.id === 'checkIn');
       const k = find(src, (s) => s.kind === 'knowledge' && /keys? (are|is) (in|at)|pickup code|locker|key ?box/i.test(s.text));
-      return { canAnswer: true, answer: `${k ? k.text.replace(/^[^:]+:\s*/, '').slice(0, 250) : 'It is self check-in, any time from check-in time.'} Your personal codes and the step-by-step guide arrive automatically two days before arrival.${c && !k ? ` Steps: ${c.text.replace(/\d{4,}#?/g, '••••')}` : ''}`, sourceIds: [k?.id, c?.id].filter(Boolean) };
+      return { canAnswer: true, answer: `${k ? excerpt(k.text, /key|code|pickup|locker|check-in/i) : 'It is self check-in, any time from check-in time.'} Your personal codes and the step-by-step guide arrive automatically two days before arrival.${c && !k ? ` Steps: ${c.text.replace(/\d{4,}#?/g, '••••')}` : ''}`, sourceIds: [k?.id, c?.id].filter(Boolean) };
     },
   },
   {
@@ -97,19 +104,19 @@ const PLAYBOOKS = [
     match: /luggage|bags|gepäck|suitcase.*(leave|store)|leave our bags/i,
     answer: (src) => {
       const k = find(src, (s) => s.kind === 'knowledge' && /luggage/i.test(s.text));
-      if (k) return { canAnswer: true, answer: k.text.replace(/^[^:]+:\s*/, ''), sourceIds: [k.id] };
+      if (k) return { canAnswer: true, answer: `${excerpt(k.text, /luggage|locker|bags?|storage/i, 2)} As soon as the flat is cleaned on your arrival day, you get a message that you can come in early.`, sourceIds: [k.id] };
       return { canAnswer: true, answer: 'We cannot promise a bag drop yet: the flat is cleaned on the arrival day. As soon as the cleaner finishes you get an automatic message that you can come in early. Until then the luggage lockers at the main station are the safest option.', sourceIds: ['HOW_WE_WORK#2'] };
     },
   },
   {
     intent: 'shops',
     match: /supermarket|shop|groceries|sunday|sonntag|einkaufen/i,
-    answer: (src) => { const k = find(src, (s) => s.kind === 'knowledge' && /sunday|sonntag/i.test(s.text)); return k && { canAnswer: true, answer: k.text.replace(/^[^:]+:\s*/, ''), sourceIds: [k.id] }; },
+    answer: (src) => { const k = find(src, (s) => s.kind === 'knowledge' && /sunday|sonntag/i.test(s.text)); return k && { canAnswer: true, answer: excerpt(k.text, /sunday|sonntag|closed|open|supermarket/i), sourceIds: [k.id] }; },
   },
   {
     intent: 'boiler_reset',
     match: /f\.?28|boiler.*(error|reset)|gastherme/i,
-    answer: (src) => { const k = find(src, (s) => s.kind === 'knowledge' && /F\.28/i.test(s.text)); return k && { canAnswer: true, answer: k.text.replace(/^[^:]+:\s*/, ''), sourceIds: [k.id] }; },
+    answer: (src) => { const k = find(src, (s) => s.kind === 'knowledge' && /F\.28/i.test(s.text)); return k && { canAnswer: true, answer: excerpt(k.text, /F\.28|reset|button|wait|technician/i, 4), sourceIds: [k.id] }; },
   },
   {
     intent: 'hot_water_slow',
@@ -122,7 +129,7 @@ const PLAYBOOKS = [
     answer: (src) => {
       const k = find(src, (s) => s.kind === 'knowledge' && /keypad/i.test(s.text));
       const backup = src.map((s) => s.text).join(' ').match(/[Bb]ackup key ?box[^.]*\.?/)?.[0];
-      return { canAnswer: true, answer: `${k ? k.text.replace(/^[^:]+:\s*/, '').slice(0, 220) : 'If the keypad blinks red the lock is not reached.'} ${backup ? `Backup: ${backup}` : ''} We stay with you until you are inside.`, sourceIds: [k?.id].filter(Boolean) };
+      return { canAnswer: true, answer: `${k ? excerpt(k.text, /keypad|red|lock|battery/i, 2) : 'If the keypad blinks red the lock is not reached.'} ${backup ? `Backup: ${backup}` : ''} We stay with you until you are inside.`, sourceIds: [k?.id].filter(Boolean) };
     },
   },
   {
@@ -137,7 +144,7 @@ const PLAYBOOKS = [
       const no = find(src, (s) => /no pets/i.test(s.text));
       if (no) return { canAnswer: true, answer: 'Unfortunately pets are not allowed in this building (owner rule, also in the lease). You can cancel free of charge, or we find you a dog-friendly flat.', sourceIds: [no.id] };
       const yes = find(src, (s) => /dogs?: 1 dog allowed|pet fee/i.test(s.text));
-      return yes ? { canAnswer: true, answer: yes.text.replace(/^[^:]+:\s*/, '').slice(0, 300), sourceIds: [yes.id] } : null;
+      return yes ? { canAnswer: true, answer: excerpt(yes.text, /dog|pet|fee/i), sourceIds: [yes.id] } : null;
     },
   },
 ];
@@ -168,6 +175,29 @@ export function requestedItems(text) {
 }
 
 /** Answer a guest question for a flat. Tries the LLM (grounded on sources), falls back to playbooks. */
+/** Repair-log dates are internal: replace any date taken from repair records with "recently". */
+const RECENTLY = { en: 'recently', de: 'kürzlich', it: 'di recente', fr: 'récemment', es: 'recientemente' };
+export function scrubInternalDates(text, sources, lang = 'en') {
+  const word = RECENTLY[lang] || RECENTLY.en;
+  const dates = new Set();
+  for (const src of sources.filter((x) => x.kind === 'repair' || x.kind === 'notes' || (x.kind === 'knowledge' && /history|repair|treated|painter/i.test(x.text)))) {
+    for (const d of src.text.match(/\b\d{1,2}\.\d{1,2}\.(?:\d{4})?|\b\d{4}-\d{2}-\d{2}\b|\b\d{2}\/\d{4}\b/g) || []) dates.add(d.replace(/\.$/, ''));
+    if (src.date) {
+      const [y, m, d] = src.date.split('-');
+      dates.add(src.date); dates.add(`${d}.${m}.${y}`); dates.add(`${+d}.${+m}.${y}`); dates.add(`${d}.${m}.`); dates.add(`${d}/${m}/${y}`);
+    }
+  }
+  let out = text;
+  for (const d of [...dates].sort((a, b) => b.length - a.length)) {
+    const esc = d.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&');
+    out = out.replace(new RegExp(`\\s*(?:on|since|in|from|am|seit|dal|del|el|le|il)?\\s*${esc}\\.?(?:\\d{2,4})?`, 'gi'), ` ${word}`);
+  }
+  // Say "recently" once per sentence.
+  const wre = new RegExp(`\\s*${word}`, 'g');
+  out = out.split(/(?<=[.!?])\s+/).map((sent) => { let seen = false; return sent.replace(wre, (m) => (seen ? '' : ((seen = true), m))); }).join(' ');
+  return out.replace(/\s+([,.])/g, '$1');
+}
+
 /** What the network will actually do for each requested item — used as a source so answers match the plan. */
 export function itemPlan(world, unitId, question) {
   return requestedItems(question).map((it) => {
@@ -189,7 +219,7 @@ export async function answerQuestion(world, facts, { unitId, question, guest = {
   if (useLlm) {
     try {
       const r = await structured({ system: SUPPORT_ANSWER.system, schema: SUPPORT_ANSWER.schema, user: SUPPORT_ANSWER.user({ question, guest: { firstName: guest.firstName || 'there', language: guest.language || 'en' }, sources }) });
-      if (r.data.canAnswer) return { ...r.data, needsWork, via: 'llm', ms: r.ms };
+      if (r.data.canAnswer) return { ...r.data, answer: scrubInternalDates(r.data.answer, sources, guest.language), needsWork, via: 'llm', ms: r.ms };
       var llmMissing = r.data.missing; // second chance: deterministic playbooks below
 
     } catch (e) {

@@ -12,6 +12,9 @@ export const human = (reason, brief, actions = []) => ({ outcome: 'human', reaso
 export const handoff = (handoffs, ...actions) => ({ outcome: 'handoff', handoffs, actions: actions.filter(Boolean) });
 export const wait = (party, ...actions) => ({ outcome: 'wait', party, actions: actions.filter(Boolean) });
 
+/** Reply in the language the guest wrote in (detected by the classifier); fall back to the booking profile. */
+export const messageLanguage = (sig, r) => (sig?.classified?.language && sig.classified.language !== 'other' ? sig.classified.language : r?.guest.preferredLanguage || 'en');
+
 export const day = (iso) => local(iso).slice(0, 10);
 export const nights = (r) => Math.max(1, Math.round((new Date(r.departureDate) - new Date(r.arrivalDate)) / 86400000));
 export const nightlyRate = (r) => r?.pricing?.nightlyRate || (r ? r.totalPrice / nights(r) : 0);
@@ -80,7 +83,7 @@ export async function deliver(c, { text, key, to } = {}) {
         system: GUEST_REPLY.system,
         schema: GUEST_REPLY.schema,
         user: GUEST_REPLY.user({
-          guest: { firstName: r.guest.firstName, language: r.guest.preferredLanguage, channel: r.channelName, stay: `${r.arrivalDate}→${r.departureDate}` },
+          guest: { firstName: r.guest.firstName, language: messageLanguage(lastGuestSignal(c), r), channel: r.channelName, stay: `${r.arrivalDate}→${r.departureDate}` },
           facts: (c.incident.decision?.facts || []).map((f) => f.text).slice(0, 8),
           thread, template, doneList, inProgress, offers,
         }),

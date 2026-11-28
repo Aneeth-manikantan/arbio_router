@@ -1,0 +1,166 @@
+// Console: metrics, live team-node graph (tickets travel along edges), live feed of what happened and why.
+import { esc, $, caseIcon, prioDot } from '../lib.js';
+import { store, go as nav } from '../app.js';
+
+const POS = {
+  engine: [80, 235], guest_comm: [330, 235], central_ops: [330, 78], guest_experience: [330, 395],
+  pm: [585, 150], cleaning: [585, 318], finops: [585, 430],
+  technician: [810, 62], building_mgmt: [810, 160], owner: [810, 258],
+};
+const W = (id) => (['technician', 'building_mgmt', 'owner'].includes(id) ? 140 : id === 'engine' ? 128 : 168);
+const H = (id) => (['technician', 'building_mgmt', 'owner'].includes(id) ? 48 : 60);
+const PARTIES = new Set(['technician', 'building_mgmt', 'owner']);
+const SHORT = { guest_comm: 'Guest Communication', pm: 'Property Management', guest_experience: 'Guest Experience', central_ops: 'Central Ops', finops: 'FinOps', cleaning: 'Cleaning partner', technician: 'Technician', building_mgmt: 'Building mgmt', owner: 'Owner' };
+
+const seen = { tickets: new Set(), bus: 0, actions: {}, human: new Set(), init: false, feed: new Set() };
+
+function graphSvg(nodes) {
+  const edges = new Set();
+  const lines = [];
+  for (const [id, n] of Object.entries(nodes)) for (const to of n.edges || []) {
+    const key = [id, to].sort().join('|');
+    if (edges.has(key) || !POS[to]) continue;
+    edges.add(key);
+    lines.push(`<line class="g-edge" x1="${POS[id][0]}" y1="${POS[id][1]}" x2="${POS[to][0]}" y2="${POS[to][1]}"/>`);
+  }
+  const internal = ['guest_comm', 'pm', 'guest_experience', 'central_ops', 'finops', 'cleaning'];
+  const engineLines = internal.map((id) => `<line class="g-edge engine" x1="${POS.engine[0]}" y1="${POS.engine[1]}" x2="${POS[id][0]}" y2="${POS[id][1]}"/>`).join('');
+  const box = (id, title, sub, cls = '') => {
+    const [x, y] = POS[id]; const w = W(id), h = H(id);
+    return `<g class="g-node ${cls}" id="gn-${id}" data-id="${id}" transform="translate(${x - w / 2},${y - h / 2})" style="cursor:pointer">
+      <rect class="box" width="${w}" height="${h}" rx="12"/>
+      <text class="g-title" x="${w / 2}" y="${h > 50 ? 24 : 21}" text-anchor="middle">${esc(title)}</text>
+      <text class="g-sub" id="gs-${id}" x="${w / 2}" y="${h > 50 ? 43 : 37}" text-anchor="middle">${sub}</text></g>`;
+  };
+  return `<svg class="graph" viewBox="0 0 900 470" role="img" aria-label="Team-node network">
+    <g>${engineLines}${lines.join('')}</g>
+    ${box('engine', 'Rulebook', 'signals → tickets', 'engine')}
+    ${Object.keys(POS).filter((id) => id !== 'engine').map((id) => box(id, SHORT[id], '', PARTIES.has(id) ? 'external' : '')).join('')}
+    <g id="g-dots"></g></svg>`;
+}
+
+function animateDot(from, to, cls = '') {
+  const layer = $('#g-dots');
+  if (!layer || !POS[from] || !POS[to]) return;
+  const c = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+  c.setAttribute('r', '6');
+  c.setAttribute('class', `g-dot ${cls}`);
+  layer.append(c);
+  const [x1, y1] = POS[from]; const [x2, y2] = POS[to];
+  const t0 = performance.now(); const dur = 950;
+  const tick = (t) => {
+    const k = Math.min(1, (t - t0) / dur); const e = k < 0.5 ? 2 * k * k : 1 - Math.pow(-2 * k + 2, 2) / 2;
+    c.setAttribute('cx', x1 + (x2 - x1) * e); c.setAttribute('cy', y1 + (y2 - y1) * e);
+    c.setAttribute('opacity', k > 0.9 ? (1 - k) * 10 : 1);
+    if (k < 1) requestAnimationFrame(tick); else c.remove();
+  };
+  requestAnimationFrame(tick);
+}
+
+function pulse(id) {
+  const g = $(`#gn-${id}`);
+  if (!g) return;
+  g.classList.remove('pulse'); void g.getBBox(); g.classList.add('pulse');
+}
+
+function updateGraph(s) {
+  for (const [id, n] of Object.entries(s.nodes)) {
+    const sub = $(`#gs-${id}`);
+    if (!sub) continue;
+    const auto = n.counters.auto + n.counters.handoff;
+    const parts = PARTIES.has(id)
+      ? [n.waiting ? `<tspan class="wait">${n.waiting} waiting</tspan>` : `<tspan>${n.counters.waiting} asked</tspan>`]
+      : [`<tspan>${auto} auto</tspan>`, n.humanQueue ? `<tspan class="human"> · ${n.humanQueue} person</tspan>` : '', n.waiting ? `<tspan class="wait"> · ${n.waiting} waiting</tspan>` : ''];
+    sub.innerHTML = parts.join('');
+    const g = $(`#gn-${id}`);
+    g.classList.toggle('has-human', n.humanQueue > 0);
+    g.classList.toggle('mine', store.team !== 'all' && store.team === id);
+    const sig = n.lastAction ? `${n.lastAction.ticketId}|${n.lastAction.outcome}` : '';
+    if (seen.init && sig && seen.actions[id] !== sig) pulse(id);
+    seen.actions[id] = sig;
+  }
+  const handoffTickets = new Set(s.bus.map((b) => b.ticketId));
+  if (seen.init) {
+    for (const b of s.bus.slice(seen.bus)) animateDot(b.from, b.to, b.byHuman ? 'human' : '');
+    for (const t of s.tickets) if (!seen.tickets.has(t.id) && !handoffTickets.has(t.id)) animateDot('engine', t.team, 'engine');
+  }
+  seen.bus = s.bus.length;
+  for (const t of s.tickets) seen.tickets.add(t.id);
+  seen.init = true;
+}
+
+const TICKET_RE = /^ticket_created \[(.+?)\] (.+) \((\w+), due (.+)\)$/;
+function feedItem(h, s) {
+  const t = h.ticketId ? s.tickets.find((x) => x.id === h.ticketId) : null;
+  const inc = s.incidents.find((i) => i.id === h.incidentId);
+  const c = h.change || '';
+  let ic = 'ti-point', cls = '', main = esc(c), why = h.reason || '';
+  const tt = t ? esc(t.title) : '';
+  if (c.startsWith('incident_opened')) { ic = 'ti-circle-plus'; cls = 'case'; main = `New case · <b>${esc(inc?.label || '')}</b>${inc?.guests?.length ? ` <span class="muted">· ${esc(inc.guests.join(', '))}</span>` : ''}`; }
+  else if (c === 'proactive') { ic = 'ti-eye'; cls = 'case'; main = 'Caught before the guest noticed'; }
+  else if (TICKET_RE.test(c)) { const m = c.match(TICKET_RE); ic = 'ti-arrow-right'; main = `<b>${esc(m[1])}</b> · ${esc(m[2])}`; why = (h.reason || '').replace(/^R-[\w-]+: /, ''); }
+  else if (/status: \w+ → done/.test(c) && /resolution: — → auto/.test(c)) { ic = 'ti-bolt'; cls = 'auto'; main = `Done automatically · ${tt}`; why = (h.reason || '').replace(/^[^:]+ node: /, ''); }
+  else if (/→ needs_human/.test(c)) { ic = 'ti-user'; cls = 'human'; main = `Needs a person · ${tt}`; }
+  else if (/→ waiting_external/.test(c)) { ic = 'ti-hourglass'; cls = 'wait'; main = `Waiting for ${esc(t?.waitingParty || 'partner')} · ${tt}`; why = (h.reason || '').replace(/^[^:]+ node: /, ''); }
+  else if (/→ cancelled/.test(c)) { ic = 'ti-x'; main = `Cancelled · ${tt}`; }
+  else if (/status: needs_human → done/.test(c)) { ic = 'ti-user-check'; cls = 'auto'; main = `Resolved by a person · ${tt}`; }
+  else if (c.startsWith('scope_promoted')) { ic = 'ti-building'; cls = 'case'; main = 'Promoted to a building incident'; }
+  else if (c.startsWith('priority')) { ic = 'ti-arrow-big-up-lines'; main = `Priority ${esc(c.replace('priority ', ''))}`; }
+  else if (c.startsWith('learned')) { ic = 'ti-school'; cls = 'learn'; main = `Learned ${esc(c.replace('learned ', ''))}`; }
+  else if (c.startsWith('guest_message')) { ic = 'ti-message'; main = c.includes('sent') ? 'Message sent to guest' : 'Message drafted'; }
+  else if (c.startsWith('flag')) { ic = 'ti-flag'; main = `Flag · ${esc(c.replace(/^flag:? ?/, '').replace(/_/g, ' '))}`; }
+  else if (c === 'incident_closed') { ic = 'ti-circle-check'; cls = 'auto'; main = `Case closed · ${esc(inc?.label || '')}`; }
+  else if (c.startsWith('guest_added')) { ic = 'ti-user-plus'; cls = 'case'; main = 'Arriving guest added to building incident'; }
+  else if (c.startsWith('merged')) { ic = 'ti-git-merge'; cls = 'case'; main = 'Cases merged'; }
+  else if (/priority: \w+ → \w+/.test(c)) { ic = 'ti-arrow-big-up-lines'; main = `Raised · ${tt}`; }
+  const key = `${h.at}|${h.change}|${h.ticketId || ''}`;
+  const isNew = seen.feedInit && !seen.feed.has(key);
+  seen.feed.add(key);
+  return `<div class="feed-item${isNew ? ' new' : ''}" data-inc=""${esc(h.incidentId || '')}" style="cursor:${h.incidentId ? 'pointer' : 'default'}">
+    <span class="t">${esc(h.local.slice(11))}</span><span class="ic ${cls}"><i class="ti ${ic}"></i></span>
+    <div><div class="main">${main}</div>${why ? `<div class="why">${esc(why)}</div>` : ''}</div></div>`;
+}
+
+export function renderConsole(el) {
+  const s = store.state;
+  const m = s.metrics;
+  const humanTotal = s.tickets.filter((t) => t.status === 'needs_human').length;
+  if (!$('#c-graph', el)) {
+    seen.init = false; seen.tickets = new Set(); seen.bus = 0; seen.feed = new Set(); seen.feedInit = false;
+    el.innerHTML = `
+      <div id="c-banner"></div>
+      <div class="metrics" id="c-metrics"></div>
+      <div class="grid-console">
+        <div class="card">
+          <div class="card-h"><h2>Team network</h2><span class="faint" style="font-size:12.5px">live · click a team to see its work</span></div>
+          <div class="graph-wrap" id="c-graph">${graphSvg(s.nodes)}</div>
+          <div class="legend"><span><i class="dot" style="background:var(--text)"></i>new ticket from the rulebook</span><span><i class="dot" style="background:var(--accent)"></i>handoff between teams</span><span><i class="dot" style="background:#e0a100"></i>needs a person</span><span><i class="dot" style="background:var(--wait)"></i>waiting on a partner</span></div>
+        </div>
+        <div class="card">
+          <div class="card-h"><h2>Live feed</h2><span class="faint" style="font-size:12.5px">what happened and why</span></div>
+          <div class="feed" id="c-feed"></div>
+        </div>
+      </div>
+      <div class="card" style="margin-top:16px"><div class="card-h"><h2>Caught before the guest noticed</h2></div><div class="card-b" id="c-proactive"></div></div>`;
+    $('#c-graph', el).onclick = (e) => { const g = e.target.closest('.g-node'); if (g && g.dataset.id !== 'engine') nav(`#/queue/${g.dataset.id}`); };
+    $('#c-feed', el).onclick = (e) => { const it = e.target.closest('.feed-item'); if (it?.dataset.inc) nav(`#/cases/${it.dataset.inc}`); };
+    $('#c-proactive', el).onclick = (e) => { const it = e.target.closest('[data-inc]'); if (it) nav(`#/cases/${it.dataset.inc}`); };
+  }
+  $('#c-banner', el).innerHTML = s.status === 'booting' ? '<div class="banner"><span class="spin"></span>Reading the 10:00 snapshot through the live model. Cases appear as they are understood…</div>' : s.bootError ? `<div class="banner">Started with a warning: ${esc(s.bootError)}</div>` : '';
+  $('#c-metrics', el).innerHTML = `
+    <div class="metric"><div class="k"><i class="ti ti-bolt"></i>Solved automatically</div><div class="v">${Math.round((m.autoRate || 0) * 100)}%</div><div class="s">${m.ticketsAuto || 0} of ${(m.ticketsAuto || 0) + (m.ticketsHuman || 0)} team tasks</div></div>
+    <div class="metric"><div class="k"><i class="ti ti-stack-2"></i>Open cases</div><div class="v">${m.incidentsOpen || 0}</div><div class="s">${m.incidentsClosed || 0} closed</div></div>
+    <div class="metric"><div class="k"><i class="ti ti-user"></i>Needs a person</div><div class="v">${humanTotal}</div><div class="s">each with a reason</div></div>
+    <div class="metric"><div class="k"><i class="ti ti-hourglass"></i>Waiting on partners</div><div class="v">${m.ticketsWaitingExternal || 0}</div><div class="s">technician · owner · building</div></div>
+    <div class="metric"><div class="k"><i class="ti ti-arrows-exchange"></i>Team handoffs</div><div class="v">${m.handoffs || 0}</div><div class="s">along the network</div></div>`;
+  updateGraph(s);
+  const feed = [...s.feed].reverse().filter((h) => !/^(cleaning_finished|recheck|guide_checked)$/.test(h.change)).slice(0, 70);
+  $('#c-feed', el).innerHTML = feed.length ? feed.map((h) => feedItem(h, s)).join('') : '<div class="empty" style="padding:30px">Press play to start the day.</div>';
+  seen.feedInit = true;
+  setTimeout(() => document.querySelectorAll('.feed-item.new').forEach((x) => x.classList.remove('new')), 1600);
+  const pro = s.incidents.filter((i) => i.proactive);
+  $('#c-proactive', el).innerHTML = pro.length
+    ? `<div style="display:flex;flex-wrap:wrap;gap:8px">${pro.map((i) => `<button class="btn sm" data-inc="${i.id}">${prioDot(i.priority)}${caseIcon(i.caseType)}${esc(i.label)}<span class="faint">· ${esc((i.units[0] || '').replace(/^\w+ /, ''))}</span></button>`).join('')}</div>
+       ${s.alerts.map((a) => `<div class="fact" style="margin-top:10px"><b>${a.kind === 'knowledge_outdated' ? 'Outdated knowledge' : 'Contradiction'}:</b> ${esc(a.text)}</div>`).join('')}`
+    : '<span class="muted">Nothing yet.</span>';
+}

@@ -4,6 +4,27 @@ Big Berlin Hack 2026, Arbio track. Each Arbio team is a node that solves its par
 
 There are no installs: it runs on plain Node 20. The data is read from `../arbio-bbh-2026/data`, or from `DATA_DIR` if set.
 
+### Run the UI
+
+```bash
+node server.mjs            # → http://localhost:3000 (live LLM from .env; add --offline to force the fallback)
+```
+
+**Step-by-step test guide, guests to use and supported questions: [TESTING.md](TESTING.md).**
+
+Sign in from the top-bar switch:
+- **Guest:** booking number + last name, or tap a demo guest. Sees only their own stay: a chat in their language and the status of their requests.
+- **Arbio team:** any email and password (demo), plus "My team". Five tabs:
+  - **Console:** live team-node graph, replay clock, metrics, and a live feed of what happened and why.
+  - **Cases:** a timeline per case, the rules that fired with their reasons, work per team, and messages.
+  - **Human queue:** only the tasks that need a person, each with a brief. Resolve one and tick "do this automatically next time" to teach the network.
+  - **Guest chat:** write as any demo guest through the live pipeline.
+  - **Learned:** answers, skills and rules the network learned; approve or reject proposed ones.
+
+The server holds one engine, network and learner in memory, and pushes every change in the shared state to the browser. No installs, no build step: `server.mjs` plus plain HTML, CSS and JS in `ui/`. Lessons taught in the UI are saved to `learned/learned.json`, which is git-ignored. Test scripts always start from the empty seed.
+
+### Scripts
+
 ```bash
 node scripts/check-world.mjs                  # data loads, joins and inheritance resolve
 node scripts/check-config.mjs                 # every rule's ticket has a skill on its node; edges/templates valid
@@ -498,6 +519,8 @@ core/
   llm.mjs           Bedrock Converse client (bearer token, structured output)
   replay.mjs        replay clock over situations' timed events
   learning.mjs      learning loop: human resolutions → learned answers, skills, rules
+server.mjs          UI server: sessions (demo), JSON API, live updates (SSE), replay controller, guest chat
+ui/                 index.html, styles.css, app.js (shell, routing, live updates), views/ (login, console, cases, queue, chat, learned, guest)
 scripts/            check-world, check-config, replay-hero, test-scenarios, test-learning, inspect-state
 learned/            learned.seed.json (empty start); learned.json is written as people teach the network
 ```

@@ -39,7 +39,8 @@ export class Learner {
 
   load() {
     const empty = { resolutions: [], answers: [], skills: [], rules: [] };
-    const file = existsSync(this.path) ? this.path : join(dirname(this.path), 'learned.seed.json');
+    // Persisting runs (the UI server) continue from what people taught; test runs start from the empty seed.
+    const file = this.persist && existsSync(this.path) ? this.path : join(dirname(this.path), 'learned.seed.json');
     if (!existsSync(file)) return empty;
     try { return { ...empty, ...JSON.parse(readFileSync(file, 'utf8')) }; } catch { return empty; }
   }
@@ -126,7 +127,7 @@ export class Learner {
     const res = {
       id: this.id('RES'),
       at: now,
-      ticketKey: ticket.key,
+      ticketKey: ticket.skillKey || ticket.key,
       team: ticket.team,
       reason: ticket.humanReason,
       caseType: incident.caseType,
@@ -240,7 +241,7 @@ export class Learner {
   matchSkill(world, ticket, incident) {
     const cues = Object.keys(incident.cues).filter((k) => incident.cues[k] === true);
     const tags = (incident.decision?.facts || []).flatMap((f) => f.tags || []);
-    return this.state.skills.find((s) => s.status === 'active' && s.team === ticket.team && s.ticketKey === ticket.key
+    return this.state.skills.find((s) => s.status === 'active' && s.team === ticket.team && s.ticketKey === (ticket.skillKey || ticket.key)
       && s.when.caseType === incident.caseType
       && s.when.cues.every((c) => cues.includes(c))
       && s.when.factTags.every((t) => tags.includes(t))

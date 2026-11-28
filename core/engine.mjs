@@ -13,6 +13,7 @@ const localHour = (iso) => Number(local(iso).slice(11, 13));
 const addMin = (iso, m) => new Date(new Date(iso).getTime() + m * 60000).toISOString();
 const isWeekend = (iso) => [0, 6].includes(new Date(new Date(iso).getTime() + OFFSET_MS).getUTCDay());
 
+const PER_MESSAGE_KEYS = new Set(['answer_guest']);
 const REPAIR_KEYS = new Set(['book_technician', 'technician_visit', 'wifi_repair', 'contact_building_mgmt', 'building_mgmt_request', 'remote_open_or_backup', 'replace_lock_battery']);
 
 export class Engine {
@@ -259,6 +260,7 @@ export class Engine {
       id: this.id('TKT'),
       incidentId: inc.id,
       key: spec.key,
+      skillKey: spec.skillKey || spec.key,
       team: spec.team,
       teamName: this.rulebook.teams[spec.team] || spec.team,
       title: spec.title,
@@ -304,7 +306,15 @@ export class Engine {
     for (const o of d.offers) if (!inc.offers.includes(o)) inc.offers.push(o);
     for (const spec of d.tickets) {
       const rule = this.rulebook.rules.find((r) => r.id === spec.ruleId);
-      this.upsertTicket(inc, { ...spec, priority: inc.priority }, `${spec.ruleId}: ${rule?.because}`, sig, spec.ruleId);
+      // Work that answers a guest message is per message: a new question in the same case needs its own answer.
+      const perMessage = PER_MESSAGE_KEYS.has(spec.key) && sig?.kind === 'guest_message' && this.ticketsOf(inc).some((t) => t.skillKey === spec.key && t.status === 'done');
+      const key = perMessage ? `${spec.key}_${sig.id.replace(/~\d+$/, '')}` : spec.key;
+      this.upsertTicket(inc, { ...spec, key, skillKey: spec.key, priority: inc.priority }, `${spec.ruleId}: ${rule?.because}`, sig, spec.ruleId);
+    }
+    // Safety net: a guest message must never go unanswered, even when no rule covers it.
+    if (sig?.kind === 'guest_message' && !this.ticketsOf(inc).some((t) => t.createdAt === this.now && t.status === 'open')) {
+      const answered = this.ticketsOf(inc).some((t) => t.skillKey === 'answer_guest' && t.status === 'done');
+      this.upsertTicket(inc, { key: answered ? `answer_guest_${sig.id.replace(/~\d+$/, '')}` : 'answer_guest', skillKey: 'answer_guest', team: 'guest_comm', title: 'Answer the guest (no rule covered this message)', priority: inc.priority === 'low' ? 'medium' : inc.priority }, 'Safety net: every guest message gets a reply', sig, 'SAFETY-NET');
     }
     for (const key of d.cancel) for (const t of this.ticketsOf(inc).filter((t) => t.key === key && t.status === 'open')) this.setTicket(t, { status: 'cancelled' }, d.because.find((b) => b.includes('outage')) || 'Rule cancelled this work', sig);
     // Blocking: e.g. "tell the owner" blocks pest control.

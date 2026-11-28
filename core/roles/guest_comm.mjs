@@ -1,18 +1,19 @@
 // Guest Communication node: the front door. Owns the guest from first message to closed case.
 import { answerQuestion } from '../support.mjs';
 import { local } from '../engine.mjs';
-import { done, human, handoff, deliver, day, reservationOf, unitOf, guestsOf, factsWith, lastGuestSignal, findReplacement } from './common.mjs';
+import { messageLanguage, done, human, handoff, deliver, day, reservationOf, unitOf, guestsOf, factsWith, lastGuestSignal, findReplacement } from './common.mjs';
 
 /** Honest status of the guest's other open cases: what is happening, by when. Chasing raises priority. */
 function statusUpdate(c, reservationId) {
   if (!reservationId) return null;
   const sameMessage = new Set(c.incident.signalIds.map((id) => id.replace(/~\d+$/, '')));
-  const open = c.engine.incidents.filter((i) => i.status !== 'closed' && i.reservationIds.includes(reservationId) && i.id !== c.incident.id && i.caseType !== 'general'
-    && !i.signalIds.some((id) => sameMessage.has(id.replace(/~\d+$/, ''))));
+  // The current case (a follow-up like "any news?") plus the guest's other open cases, minus siblings split from this same message.
+  const open = c.engine.incidents.filter((i) => i.status !== 'closed' && i.reservationIds.includes(reservationId) && i.caseType !== 'general'
+    && (i.id === c.incident.id || !i.signalIds.some((id) => sameMessage.has(id.replace(/~\d+$/, '')))));
   const lines = [];
   const actions = [];
   for (const i of open) {
-    const ts = c.engine.ticketsOf(i).filter((t) => ['open', 'needs_human', 'blocked', 'waiting_external'].includes(t.status) && t.key !== 'answer_guest');
+    const ts = c.engine.ticketsOf(i).filter((t) => ['open', 'needs_human', 'blocked', 'waiting_external'].includes(t.status) && t.skillKey !== 'answer_guest' && !t.key.startsWith('answer_guest'));
     if (!ts.length) continue;
     const next = [...ts].sort((a, b) => new Date(a.dueAt) - new Date(b.dueAt))[0];
     lines.push(`${i.caseType.replace(/_/g, ' ')}: ${next.title.toLowerCase()} (next update by ${local(next.dueAt).slice(11)})`);
@@ -34,7 +35,7 @@ export const role = {
       if (c.engine.answeredSignals.has(baseId)) { c.incident.guestInformed = true; return done('Covered by the combined reply to the same message'); }
       c.engine.answeredSignals.add(baseId);
       const r = c.world.reservationById.get(sig.reservationId || c.incident.originReservationId);
-      const a = await answerQuestion(c.world, c.allFacts, { unitId: c.incident.unitIds[0], question: sig.text, guest: { firstName: r?.guest.firstName, language: r?.guest.preferredLanguage }, at: c.now, useLlm: c.useLlm });
+      const a = await answerQuestion(c.world, c.allFacts, { unitId: c.incident.unitIds[0], question: sig.text, guest: { firstName: r?.guest.firstName, language: messageLanguage(sig, r) }, at: c.now, useLlm: c.useLlm });
       t.answer = a;
       if (a.canAnswer) {
         for (const m of c.incident.guestMessages) if (m.status === 'draft') m.status = 'superseded';
@@ -63,7 +64,12 @@ export const role = {
         c.incident.guestInformed = true;
         return done(`Sent status update: "${status.text.slice(0, 120)}…"`, ...status.actions);
       }
-      return human('no_option_found', `No source answers: "${sig.text.slice(0, 160)}". Missing: ${a.missing}`, ['Searched unit data, house rules, check-in steps, knowledge, repair history']);
+      // Never leave the guest without an answer: acknowledge with a real time, then a person takes over.
+      const by = local(c.engine.dueAt(t.priority === 'urgent' ? 'urgent' : 'high', c.now)).slice(5); // Guest Communication answers guests the same day
+      const ack = `Thanks for letting us know. A colleague is looking into this and will get back to you by ${by}.`;
+      for (const m of c.incident.guestMessages) if (m.status === 'draft') m.status = 'superseded';
+      c.incident.guestMessages.push({ key: 'ack', text: r?.guest.firstName ? `Hi ${r.guest.firstName}, ${ack.charAt(0).toLowerCase()}${ack.slice(1)}` : ack, at: c.now, status: 'sent_auto', reservationId: r?.resourceId, via: 'ack' });
+      return human('no_option_found', `No source answers: "${sig.text.slice(0, 160)}". Missing: ${a.missing}. The guest was told a colleague replies by ${by}.`, ['Searched unit data, house rules, check-in steps, knowledge, repair history', `Sent acknowledgement (reply by ${by})`]);
     },
 
     /** Send the drafted guest message for this incident (templates are rewritten by the LLM when available). */

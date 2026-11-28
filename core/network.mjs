@@ -106,8 +106,39 @@ export class Network {
         node.state.humanQueue.push(ticket.id);
       }
     }
+    await this.ensureReplies();
     this.closeFinished();
     this.store.refreshViews();
+  }
+
+  /**
+   * Reply guarantee: every guest message that arrived after the snapshot gets an answer. If no skill replied, compose one
+   * from what the teams did (DONE) and what is still moving (IN PROGRESS); the LLM words it, the promise guard checks it.
+   */
+  async ensureReplies() {
+    this.replied ||= new Set();
+    const e = this.engine;
+    for (const sig of e.signals.filter((x) => x.kind === 'guest_message' && !x.id.startsWith('MSG-') && !this.replied.has(x.id.replace(/~\d+$/, '')))) {
+      const base = sig.id.replace(/~\d+$/, '');
+      const incs = e.incidents.filter((i) => i.signalIds.some((id) => id.replace(/~\d+$/, '') === base));
+      if (!incs.length) continue;
+      const t0 = new Date(sig.at).getTime();
+      const answered = incs.some((i) => i.guestMessages.some((m) => m.status === 'sent_auto' && new Date(m.sentAt || m.at).getTime() >= t0 && (!m.reservationId || m.reservationId === sig.reservationId)));
+      this.replied.add(base);
+      if (answered) continue;
+      const inc = incs[0];
+      const ts = incs.flatMap((i) => e.ticketsOf(i));
+      const moving = ts.filter((t) => ['open', 'waiting_external', 'needs_human', 'blocked'].includes(t.status)).sort((a, b) => (a.dueAt < b.dueAt ? -1 : 1));
+      const doneNow = ts.filter((t) => t.status === 'done' && new Date(t.updatedAt || t.createdAt).getTime() >= t0);
+      const r = e.world.reservationById.get(sig.reservationId);
+      const upcoming = moving.find((t) => t.dueAt > e.now);
+      const next = local(upcoming ? upcoming.dueAt : e.dueAt('high', e.now)).slice(5);
+      const text = `Hi ${r?.guest.firstName || 'there'}, thanks for letting us know — we're on it. ${doneNow.length ? "We've already arranged the first steps. " : ''}We'll update you by ${next}.`;
+      const ticket = ts[0] || { incidentId: inc.id };
+      const c = this.ctx(ticket);
+      const msg = await deliver(c, { key: 'reply_guarantee', text });
+      e.log({ incidentId: inc.id, change: 'guest_message_sent_auto', reason: `Reply guarantee: no skill replied to "${sig.text.slice(0, 60)}" — ${msg}` });
+    }
   }
 
   /** A signal from an external party completes the tasks waiting on that party for the same guest/flat. */

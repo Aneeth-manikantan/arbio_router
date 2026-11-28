@@ -33,6 +33,7 @@ export async function classifyWithLlm(engine, signal, fallback = {}) {
     });
     const d = res.data;
     const cues = Object.fromEntries(Object.entries(d.cues || {}).filter(([, v]) => v));
+    if (kw.cues.extensionUntil) cues.extensionUntil = kw.cues.extensionUntil; // dates come from the deterministic extractor
     const primary = { caseType: d.caseType, cues, confidence: d.confidence, by: 'llm', update: !!d.isUpdateToOpenCase, evidence: d.evidence, language: d.language, ms: res.ms };
     const others = (d.otherCases || []).filter((c) => c !== d.caseType).map((c) => ({ caseType: c, cues: {}, confidence: d.confidence, by: 'llm', evidence: d.evidence }));
     return { primary, others, ms: res.ms };

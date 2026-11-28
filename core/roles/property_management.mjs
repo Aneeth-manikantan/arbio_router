@@ -80,6 +80,16 @@ export const role = {
     /** Statements to third parties are drafted automatically; sending a statement on Arbio's behalf needs a person. */
     statement_building_mgmt: (t, c) => human('public_statement', `Review and send the drafted statement to building management and the owner. Draft covers: what happened, guest warned in writing, damage check booked at checkout.`, ['Drafted statement']),
 
+    /** Standard repair job (HOW_WE_WORK §7): closest type, description, priority, due date; technician by specialty from data. */
+    repair_job: (t, c) => {
+      const u = unitOf(c);
+      const sig = c.signals.filter((x) => c.incident.signalIds.includes(x.id) && x.kind === 'guest_message').pop();
+      const text = (sig?.text || '').toLowerCase();
+      const specialty = /tv|light|socket|power|electric|strom/.test(text) ? 'electric' : /wash|dish|fridge|oven|dryer|machine/.test(text) ? 'appliance' : /water|leak|tap|toilet|drain|shower/.test(text) ? 'plumbing' : 'appliance';
+      const tech = c.dir.technicianFor(u.id, specialty);
+      const urgent = ['urgent', 'high'].includes(t.priority);
+      return done(`Repair job created for ${u.name}: "${sig?.text?.slice(0, 80) || c.incident.caseType}" (${specialty}, ${urgent ? 'next day' : 'after the guest leaves unless the guest needs it'})`, tech ? `Suggested technician: ${tech.name}` : 'No technician on file for this specialty');
+    },
     wifi_repair: (t, c) => {
       if (c.incident.cues.providerOutage) return done('Provider outage — no repair job needed');
       return done('Checked the provider status page; created repair job "check line and router" for the next working day');

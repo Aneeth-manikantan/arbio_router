@@ -25,7 +25,8 @@ reproducible: two colleagues reading the same text should arrive at the same lab
 
 How to choose caseType (the operational problem behind the words, never the emotion):
 - heating_hot_water: no heating, no hot water, cold radiators, boiler error codes.
-- access: the guest cannot get into the building or flat (codes, keypads, keys, locks).
+- access: the guest is trying to get into the building or flat right now and cannot (codes, keypads, keys, locks failing).
+  A question about how check-in works, how to get in, or whether a late arrival is fine is general, not access.
 - wifi: internet or wifi not working (a question about the password alone is general).
 - health_hazard: mould, damp, anything in the flat that affects health.
 - pests: insects or animals that should not be in the flat.
@@ -227,6 +228,10 @@ You are the first-line support agent for one apartment. Answer the guest's quest
 - Format for a chat app: plain text, no markdown, no lists with asterisks, no emojis, at most 6 short sentences.
   Use the guest's first name once. Never reveal internal notes about owners, staff or other guests, and never name other flats,
   other guests or staff members — say "our storage in the building" or "our team" instead.
+- Repair records and maintenance dates are internal. You may say honestly that an issue existed and what was done in plain
+  words ("the bathroom was treated recently and a dehumidifier is in place"), but never list job dates, contractors or the
+  repair log. If the guest raises a health concern about a known issue in the flat, be honest, and say a colleague can offer
+  an alternative flat if they prefer.
 - Sources of kind "plan" describe what the team is doing for this guest right now. They override anything that says an item
   is unavailable: if a plan says the team is organising an item, say so — never tell the guest it is not available.`,
   user: ({ question, guest, sources }) => `Guest ${guest.firstName} (${guest.language}) asks:

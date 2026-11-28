@@ -239,8 +239,15 @@
     {
       "id": "R-ACCESS",
       "case": "access",
-      "when": {},
-      "because": "Guest cannot get in — stay in contact until they are inside",
+      "when": {
+        "guest.stage": {
+          "in": [
+            "during_stay",
+            "pre_checkin"
+          ]
+        }
+      },
+      "because": "Guest is at the flat and cannot get in — stay in contact until they are inside",
       "then": {
         "scope": "reservation",
         "priority": "urgent",
@@ -257,6 +264,33 @@
           }
         ],
         "guestMessage": "access_backup"
+      }
+    },
+    {
+      "id": "R-ACCESS-QUESTION",
+      "case": "access",
+      "when": {
+        "guest.stage": {
+          "not": {
+            "in": [
+              "during_stay",
+              "pre_checkin"
+            ]
+          }
+        }
+      },
+      "because": "Access question before arrival — answer with the check-in steps, nothing is broken",
+      "then": {
+        "scope": "reservation",
+        "priority": "low",
+        "tickets": [
+          {
+            "key": "answer_guest",
+            "team": "guest_comm",
+            "title": "Answer the guest from the flat's data (support skill)"
+          }
+        ],
+        "autoResolvable": true
       }
     },
     {
@@ -516,6 +550,55 @@
       }
     },
     {
+      "id": "R-AMENITY",
+      "case": "amenity_broken",
+      "when": {
+        "facts": {
+          "not": {
+            "has": "wrong_promise"
+          }
+        }
+      },
+      "because": "Something in the flat does not work — help the guest fix it remotely first, and log a repair job",
+      "then": {
+        "scope": "unit",
+        "priority": "medium",
+        "tickets": [
+          {
+            "key": "answer_guest",
+            "team": "guest_comm",
+            "title": "Help the guest fix it remotely (troubleshooting from the flat's data)"
+          },
+          {
+            "key": "repair_job",
+            "team": "pm",
+            "title": "Create a repair job (type, description, priority, due date)"
+          }
+        ]
+      }
+    },
+    {
+      "id": "R-AMENITY-WORKER",
+      "case": "amenity_broken",
+      "when": {
+        "any": [
+          {
+            "cues.deadline": true
+          },
+          {
+            "cues.child": true
+          },
+          {
+            "cues.health": true
+          }
+        ]
+      },
+      "because": "The broken item matters now for this guest (deadline, child or health)",
+      "then": {
+        "priority": "high"
+      }
+    },
+    {
       "id": "R-AMENITY-WRONG-PROMISE",
       "case": "amenity_broken",
       "when": {
@@ -659,8 +742,12 @@
     {
       "id": "R-STAY",
       "case": "stay_change",
-      "when": {},
-      "because": "Late check-out / early check-in / extension — check cleaning plan before promising",
+      "when": {
+        "cues.extensionUntil": {
+          "exists": false
+        }
+      },
+      "because": "Late check-out / early check-in — check cleaning plan before promising",
       "then": {
         "scope": "reservation",
         "priority": "medium",
