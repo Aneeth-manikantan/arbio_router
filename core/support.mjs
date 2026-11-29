@@ -211,14 +211,14 @@ export function itemPlan(world, unitId, question) {
   });
 }
 
-export async function answerQuestion(world, facts, { unitId, question, guest = {}, at, useLlm = llmAvailable() }) {
+export async function answerQuestion(world, facts, { unitId, question, guest = {}, at, thread = [], useLlm = llmAvailable() }) {
   const sources = gatherSources(world, facts, unitId, at);
   const plan = itemPlan(world, unitId, question);
   plan.forEach((p, i) => sources.push({ id: `plan.item${i + 1}`, kind: 'plan', text: p.plan }));
   const needsWork = plan.filter((p) => p.needsWork).map((p) => p.name);
   if (useLlm) {
     try {
-      const r = await structured({ system: SUPPORT_ANSWER.system, schema: SUPPORT_ANSWER.schema, user: SUPPORT_ANSWER.user({ question, guest: { firstName: guest.firstName || 'there', language: guest.language || 'en' }, sources }) });
+      const r = await structured({ system: SUPPORT_ANSWER.system, schema: SUPPORT_ANSWER.schema, user: SUPPORT_ANSWER.user({ question, thread, guest: { firstName: guest.firstName || 'there', language: guest.language || 'en' }, sources }) });
       if (r.data.canAnswer) return { ...r.data, answer: scrubInternalDates(r.data.answer, sources, guest.language), needsWork, via: 'llm', ms: r.ms };
       var llmMissing = r.data.missing; // second chance: deterministic playbooks below
 

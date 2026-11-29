@@ -146,7 +146,7 @@ export function renderConsole(el) {
     $('#c-feed', el).onclick = (e) => { const it = e.target.closest('.feed-item'); if (it?.dataset.inc) nav(`#/cases/${it.dataset.inc}`); };
     $('#c-proactive', el).onclick = (e) => { const it = e.target.closest('[data-inc]'); if (it) nav(`#/cases/${it.dataset.inc}`); };
   }
-  $('#c-banner', el).innerHTML = s.status === 'booting' ? '<div class="banner"><span class="spin"></span>Reading the 10:00 snapshot through the live model. Cases appear as they are understood…</div>' : s.bootError ? `<div class="banner">Started with a warning: ${esc(s.bootError)}</div>` : '';
+  $('#c-banner', el).innerHTML = s.status === 'booting' ? '<div class="banner"><span class="spin"></span>Starting…</div>' : s.bootError ? `<div class="banner">Started with a warning: ${esc(s.bootError)}</div>` : '';
   $('#c-metrics', el).innerHTML = `
     <div class="metric"><div class="k"><i class="ti ti-bolt"></i>Solved automatically</div><div class="v">${Math.round((m.autoRate || 0) * 100)}%</div><div class="s">${m.ticketsAuto || 0} of ${(m.ticketsAuto || 0) + (m.ticketsHuman || 0)} team tasks</div></div>
     <div class="metric"><div class="k"><i class="ti ti-stack-2"></i>Open cases</div><div class="v">${m.incidentsOpen || 0}</div><div class="s">${m.incidentsClosed || 0} closed</div></div>
@@ -155,7 +155,7 @@ export function renderConsole(el) {
     <div class="metric"><div class="k"><i class="ti ti-arrows-exchange"></i>Team handoffs</div><div class="v">${m.handoffs || 0}</div><div class="s">along the network</div></div>`;
   updateGraph(s);
   const feed = [...s.feed].reverse().filter((h) => !/^(cleaning_finished|recheck|guide_checked)$/.test(h.change)).slice(0, 70);
-  $('#c-feed', el).innerHTML = feed.length ? feed.map((h) => feedItem(h, s)).join('') : '<div class="empty" style="padding:30px">Press play to start the day.</div>';
+  $('#c-feed', el).innerHTML = feed.length ? feed.map((h) => feedItem(h, s)).join('') : '<div class="empty" style="padding:30px">Waiting for guests. Sign in as a guest in another window and send a message.</div>';
   seen.feedInit = true;
   setTimeout(() => document.querySelectorAll('.feed-item.new').forEach((x) => x.classList.remove('new')), 1600);
   const pro = s.incidents.filter((i) => i.proactive);

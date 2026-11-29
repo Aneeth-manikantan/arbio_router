@@ -1,6 +1,6 @@
 // Guest Communication node: the front door. Owns the guest from first message to closed case.
 import { answerQuestion } from '../support.mjs';
-import { local } from '../engine.mjs';
+import { local, recentChat } from '../engine.mjs';
 import { messageLanguage, done, human, handoff, deliver, day, reservationOf, unitOf, guestsOf, factsWith, lastGuestSignal, findReplacement } from './common.mjs';
 
 /** Honest status of the guest's other open cases: what is happening, by when. Chasing raises priority. */
@@ -35,7 +35,7 @@ export const role = {
       if (c.engine.answeredSignals.has(baseId)) { c.incident.guestInformed = true; return done('Covered by the combined reply to the same message'); }
       c.engine.answeredSignals.add(baseId);
       const r = c.world.reservationById.get(sig.reservationId || c.incident.originReservationId);
-      const a = await answerQuestion(c.world, c.allFacts, { unitId: c.incident.unitIds[0], question: sig.text, guest: { firstName: r?.guest.firstName, language: messageLanguage(sig, r) }, at: c.now, useLlm: c.useLlm });
+      const a = await answerQuestion(c.world, c.allFacts, { unitId: c.incident.unitIds[0], question: sig.text, guest: { firstName: r?.guest.firstName, language: messageLanguage(sig, r) }, at: c.now, thread: recentChat(c.engine, r?.resourceId, c.now).filter((m) => m.text !== sig.text.slice(0, 300)), useLlm: c.useLlm });
       t.answer = a;
       if (a.canAnswer) {
         for (const m of c.incident.guestMessages) if (m.status === 'draft') m.status = 'superseded';
@@ -47,7 +47,8 @@ export const role = {
         return done(summary, extra);
       }
       // Learned from colleagues: a similar question was answered by a person before → reuse that answer.
-      const learned = c.learner?.matchAnswer(c.world, sig.text, c.incident.unitIds[0]);
+      const learned = c.learner?.matchAnswer(c.world, sig.text, c.incident.unitIds[0])
+        || (c.useLlm ? await c.learner?.matchAnswerSemantic(c.world, sig.text, c.incident.unitIds[0]) : null);
       if (learned) {
         const vars = c.learner.variablesFor(c.world, c.incident);
         const text = c.learner.render(learned.answer.template, vars);

@@ -61,7 +61,9 @@ Cue definitions — set a cue to true ONLY if the signal itself states it (not t
 - deadline: names a concrete time or date by which something must happen.
 - waiting: complains that Arbio has not answered or acted yet. A first message about a problem is never waiting.
 - night: the guest needs help now and the signal time is between 23:00 and 07:00.
-Do not infer urgency from punctuation, capital letters or tone alone.`,
+Do not infer urgency from punctuation, capital letters or tone alone.
+A short follow-up ("and the wifi?", "what about tomorrow?", "still not working") takes its meaning from the last messages:
+classify what it means in that thread, not the words alone. Never re-raise a topic from earlier messages the new one does not refer to.`,
   user: ({ signal, context }) => `Context:
 - Flat: ${context.unitName} (${context.city}), heating: ${context.heating}
 - Guest: ${context.guestName || 'unknown'}, stay ${context.stay || '—'}, booking state: ${context.stage || '—'}, party: ${context.party || '—'}
@@ -234,7 +236,10 @@ You are the first-line support agent for one apartment. Answer the guest's quest
   an alternative flat if they prefer.
 - Sources of kind "plan" describe what the team is doing for this guest right now. They override anything that says an item
   is unavailable: if a plan says the team is organising an item, say so — never tell the guest it is not available.`,
-  user: ({ question, guest, sources }) => `Guest ${guest.firstName} (${guest.language}) asks:
+  user: ({ question, thread = [], guest, sources }) => `${thread.length ? `Earlier in this chat (only to understand what the question refers to, never as a source of facts):
+${thread.map((m) => `[${m.at}] ${m.from}: ${m.text}`).join('\n')}
+
+` : ''}Guest ${guest.firstName} (${guest.language}) asks:
 """${question}"""
 
 Material:
@@ -332,4 +337,28 @@ Available variables: ${variables.map((v) => `{${v}}`).join(', ')}`,
   effort: 'low',
 };
 
-export const PROMPTS = { CLASSIFIER, FACT_EXTRACTOR, GUEST_REPLY, SUPPORT_ANSWER, LEARNER, nodeAgentPrompt };
+// ---------------------------------------------------------------- answer matching (reuse of learned answers)
+export const ANSWER_MATCH = {
+  system: `${SHARED_CONTEXT}
+
+A colleague already answered some guest questions. Decide whether a new guest question asks for the same information,
+so the colleague's answer can be reused. Questions may be worded differently or be in another language.
+
+Rules:
+- sameQuestion is true only if the colleague's answer fully answers the new question. A related but different need
+  (e.g. a gym vs. a swimming pool, a pharmacy vs. a doctor, opening hours vs. a location) is NOT the same.
+- If the new question adds a requirement the answer does not cover (a different day, time, price, or place), answer false.
+- Return the id of the best candidate in matchId, or an empty string if none fits.`,
+  user: ({ question, candidates }) => `New guest question: """${question}"""
+
+Already answered:
+${candidates.map((c) => `[${c.id}] questions: ${c.questions.map((q) => `"${q}"`).join(' | ')}\n    answer: ${c.answer}`).join('\n')}`,
+  schema: {
+    type: 'object',
+    additionalProperties: false,
+    required: ['sameQuestion', 'matchId', 'reason'],
+    properties: { sameQuestion: { type: 'boolean' }, matchId: { type: 'string' }, reason: { type: 'string' } },
+  },
+};
+
+export const PROMPTS = { CLASSIFIER, FACT_EXTRACTOR, GUEST_REPLY, SUPPORT_ANSWER, LEARNER, ANSWER_MATCH, nodeAgentPrompt };

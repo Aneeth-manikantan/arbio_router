@@ -3,7 +3,7 @@
 //   handoff  — done, plus sub-task(s) for neighbour node(s)
 //   wait     — request sent to an external party; the task waits for their answer (a later signal completes it)
 //   human    — a person is needed, for one of the reasons in nodes.json → humanRequired, with a ready brief
-import { local } from '../engine.mjs';
+import { local, recentChat } from '../engine.mjs';
 import { structured } from '../llm.mjs';
 import { GUEST_REPLY } from '../prompts.mjs';
 
@@ -69,10 +69,9 @@ export async function deliver(c, { text, key, to } = {}) {
   if (c.useLlm && r) {
     const template = draft.text;
     try {
-      const conv = c.world.conversationByRsv.get(r.resourceId);
-      const thread = (conv?.messages || []).filter((m) => m.date <= c.now).slice(-4).map((m) => ({ at: local(m.date), from: m.isIncoming ? 'guest' : 'Arbio', text: m.body.slice(0, 300) }));
       const sig = lastGuestSignal(c);
-      if (sig) thread.push({ at: local(sig.at), from: 'guest', text: sig.text });
+      const thread = recentChat(c.engine, r.resourceId, c.now);
+      if (sig && !thread.some((m) => m.from === 'guest' && m.text === sig.text.slice(0, 300))) thread.push({ at: local(sig.at), from: 'guest', text: sig.text });
       const ts = c.engine.ticketsOf(c.incident);
       const doneList = ts.filter((t) => t.status === 'done').flatMap((t) => t.actions || [t.title]).filter((a) => !/^Sent/.test(a));
       // Only work that is really moving is "in progress". A task where no option was found is not mentioned at all.

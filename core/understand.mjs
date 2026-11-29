@@ -4,7 +4,7 @@ import { CLASSIFIER } from './prompts.mjs';
 import { structured, llmAvailable } from './llm.mjs';
 import { classifySignal } from './classify.mjs';
 import { senderKind } from './world.mjs';
-import { local } from './engine.mjs';
+import { local, recentChat } from './engine.mjs';
 
 export async function classifyWithLlm(engine, signal, fallback = {}) {
   const kw = classifySignal(signal);
@@ -14,8 +14,8 @@ export async function classifyWithLlm(engine, signal, fallback = {}) {
   const { unitId, reservationId } = engine.resolveRefs(signal, fallback);
   const u = w.resolveUnit(unitId);
   const r = reservationId && w.reservationById.get(reservationId);
-  const conv = r && w.conversationByRsv.get(r.resourceId);
-  const recent = (conv?.messages || []).filter((m) => m.date <= signal.at).slice(-4).map((m) => ({ at: local(m.date), from: senderKind(m), text: m.body.slice(0, 200) }));
+  // Earlier messages in this chat, without the current one: lets the model read short follow-ups in context.
+  const recent = recentChat(engine, reservationId, signal.at).filter((m) => !(m.from === 'guest' && m.text === signal.text.slice(0, 300)));
   const openCases = engine.incidents.filter((i) => i.status !== 'closed' && reservationId && i.reservationIds.includes(reservationId)).map((i) => i.caseType);
   try {
     const res = await structured({

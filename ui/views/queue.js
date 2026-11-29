@@ -27,7 +27,7 @@ function card(t, s) {
       </div>
       <div ${d.node ? '' : 'hidden'} class="handoff-title"><input class="input" name="title" placeholder="What should they do?" value="${esc(d.title || '')}" /></div>
       <div><label class="label">Done outside the system <span class="faint">(optional)</span></label><input class="input" name="job" placeholder="Called the technician, coming 16:00" value="${esc(d.job || '')}" /></div>
-      <label class="check"><input type="checkbox" name="teach" ${d.teach ? 'checked' : ''}/><span><b style="font-weight:500;color:var(--text)">Do this automatically next time</b><br/>The network learns these steps. Risky ones (money, owner, public statements) wait for approval.</span></label>
+      <label class="check"><input type="checkbox" name="teach" ${d.teach === false ? '' : 'checked'}/><span><b style="font-weight:500;color:var(--text)">Do this automatically next time</b><br/>The network learns these steps. Risky ones (money, owner, public statements) wait for approval.</span></label>
       <div style="display:flex;gap:8px;justify-content:flex-end"><button class="btn" type="button" data-act="done">Mark done</button><button class="btn primary" type="submit">Resolve</button></div>
       <div class="error" hidden></div>
     </form></div>`;

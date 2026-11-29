@@ -2,7 +2,7 @@
 import { api, esc, $, prioDot, caseChip, scopeChip, ticketChip, caseIcon } from '../lib.js';
 import { store, route, go } from '../app.js';
 
-let filter = 'open';
+let filter = 'all';
 let detailCache = { id: null, key: null, html: '' };
 
 export function renderCases(el) {
@@ -33,7 +33,7 @@ export function renderCases(el) {
     </div>`).join('') || '<div class="empty">No cases here.</div>';
   const target = arg || list[0]?.id;
   if (target) renderDetail($('#cs-detail', el), target);
-  else $('#cs-detail', el).innerHTML = '<div class="empty">Press play on the replay or send a guest message to create cases.</div>';
+  else $('#cs-detail', el).innerHTML = '<div class="empty">No cases yet. Sign in as a guest and send a message — the case appears here.</div>';
 }
 
 async function renderDetail(box, id) {

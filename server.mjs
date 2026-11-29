@@ -14,7 +14,6 @@ const PORT = Number(args.find((a) => a.startsWith('--port='))?.split('=')[1] || 
 const { loadWorld, senderKind } = await import('./core/world.mjs');
 const { Engine, local } = await import('./core/engine.mjs');
 const { Network, loadNetworkConfig } = await import('./core/network.mjs');
-const { timeline } = await import('./core/replay.mjs');
 const { ingestSmart } = await import('./core/understand.mjs');
 const { buildFacts } = await import('./core/facts.mjs');
 const { llmAvailable, llmConfig } = await import('./core/llm.mjs');
@@ -26,58 +25,31 @@ const cfg = loadNetworkConfig();
 const live = llmAvailable();
 
 // ---------------------------------------------------------------- app state
-const app = { engine: null, network: null, events: [], index: 0, playing: false, speed: 1, status: 'booting', bootError: null, lastHour: null, unsubscribe: null };
+const app = { engine: null, network: null, status: 'booting', bootError: null, unsubscribe: null, startedAt: Date.now() };
 const sseClients = new Set();
 let chain = Promise.resolve();
 const run = (fn) => (chain = chain.then(fn).catch((e) => console.error('[run]', e)));
 
+/**
+ * Start empty: no replay, no pre-processed cases. The team console only shows what guests actually send.
+ * The clock starts at the data snapshot (Sat 28 Nov 10:00) and runs in real time, so due times stay meaningful.
+ */
 async function boot() {
   app.status = 'booting';
-  app.playing = false;
   app.unsubscribe?.();
-  const engine = new Engine(world, { facts: buildFacts(world) });
+  app.startedAt = Date.now();
+  const engine = new Engine(world, { facts: buildFacts(world), now: world.snapshotAt });
   const network = new Network(engine, cfg, { useLlm: live });
   app.engine = engine;
   app.network = network;
-  app.events = timeline(world);
-  app.index = 0;
-  app.lastHour = null;
   app.unsubscribe = engine.store.subscribe('', scheduleBroadcast);
-  broadcast();
-  const smart = (sig, opts) => ingestSmart(engine, sig, opts);
-  try {
-    if (live) await engine.bootstrapWith(smart);
-    else engine.bootstrap();
-    await network.process();
-    app.status = 'ready';
-  } catch (e) {
-    app.bootError = e.message;
-    app.status = 'ready';
-  }
+  app.status = 'ready';
   broadcast();
 }
 
-async function stepOnce() {
-  const ev = app.events[app.index];
-  if (!ev) { app.playing = false; return false; }
-  const { engine, network } = app;
-  const hour = ev.signal.at.slice(0, 13);
-  if (hour !== app.lastHour) { engine.scan(ev.signal.at); app.lastHour = hour; }
-  if (live) await ingestSmart(engine, ev.signal, { situationId: ev.situationId, fallback: ev.fallback });
-  else engine.ingest(ev.signal, { situationId: ev.situationId, fallback: ev.fallback });
-  await network.process();
-  app.index++;
-  broadcast();
-  return true;
-}
-
-async function playLoop() {
-  while (app.playing) {
-    const ok = await run(stepOnce);
-    if (ok === false || !app.playing) break;
-    await new Promise((r) => setTimeout(r, Math.max(250, 2600 / app.speed)));
-  }
-  broadcast();
+/** Snapshot time + real time elapsed since the server started. */
+function clockNow() {
+  return new Date(new Date(world.snapshotAt).getTime() + (Date.now() - app.startedAt)).toISOString();
 }
 
 // ---------------------------------------------------------------- broadcasting
@@ -87,7 +59,7 @@ function scheduleBroadcast() {
   pending = setTimeout(() => { pending = null; broadcast(); }, 180);
 }
 function broadcast() {
-  const payload = `event: update\ndata: ${JSON.stringify({ at: app.engine?.now, index: app.index, status: app.status })}\n\n`;
+  const payload = `event: update\ndata: ${JSON.stringify({ at: app.engine?.now, status: app.status })}\n\n`;
   for (const res of sseClients) res.write(payload);
 }
 
@@ -121,12 +93,10 @@ function agentState() {
   const s = app.engine.store.state;
   app.engine.store.refreshViews();
   const nodes = Object.fromEntries(Object.entries(s.nodes).map(([k, n]) => [k, { id: k, name: n.name, role: n.role, edges: n.edges, external: !!n.external, inbox: n.inbox.length, waiting: n.waiting.length, humanQueue: n.humanQueue.length, counters: n.counters, lastAction: n.lastAction, skills: n.skills.length, skillList: n.skills }]));
-  const ev = app.events[app.index];
   return {
     status: app.status, bootError: app.bootError,
     mode: live ? `Live · ${llmConfig().modelId.split(':')[0]}` : 'Offline fallback',
     clock: { now: s.clock.now, local: local(s.clock.now), snapshotAt: s.clock.snapshotAt },
-    replay: { playing: app.playing, speed: app.speed, index: app.index, total: app.events.length, next: ev ? { at: local(ev.signal.at), situationId: ev.situationId, kind: ev.signal.kind, text: ev.signal.text.slice(0, 140) } : null, situations: world.raw.situations.map((x) => ({ id: x.id, title: x.title })) },
     metrics: s.metrics,
     nodes,
     incidents: s.incidents.filter((i) => !i.mergedInto).map(incidentSummary),
@@ -166,7 +136,7 @@ function guestState(rid) {
   const conv = world.conversationByRsv.get(rid);
   const msgs = [];
   const nowTs = new Date(e.now).getTime();
-  for (const m of conv?.messages || []) if (new Date(m.date).getTime() <= nowTs) msgs.push({ at: m.date, local: local(m.date), from: senderKind(m) === 'guest' ? 'guest' : 'arbio', text: m.body, via: senderKind(m) });
+  // Only messages sent in this app — the dataset's historical conversations are not shown.
   for (const s of e.signals.filter((s) => s.kind === 'guest_message' && s.reservationId === rid && s.fromApp)) msgs.push({ at: s.at, local: local(s.at), from: 'guest', text: s.text });
   for (const s of e.signals.filter((s) => s.kind === 'guest_message' && s.reservationId === rid && !s.fromApp && !(conv?.messages || []).some((m) => m.body === s.text))) msgs.push({ at: s.at, local: local(s.at), from: 'guest', text: s.text });
   for (const inc of e.incidents) for (const m of inc.guestMessages) if (m.reservationId === rid && m.status === 'sent_auto') msgs.push({ at: m.sentAt || m.at, local: local(m.sentAt || m.at), from: 'arbio', text: m.text, via: m.via || 'arbio' });
@@ -252,24 +222,10 @@ const server = createServer(async (req, res) => {
     if (p === '/api/bookings') return send(res, 200, demoGuests());
     if (p.startsWith('/api/guest/')) return send(res, 200, guestState(p.split('/').pop()));
     if (p === '/api/chat' && req.method === 'POST') return send(res, 200, await chat(body.reservationId, body.text));
-    if (p.startsWith('/api/replay/') && req.method === 'POST') {
-      const action = p.split('/').pop();
-      if (action === 'play') { if (!app.playing && app.status === 'ready') { app.playing = true; playLoop(); } }
-      else if (action === 'pause') app.playing = false;
-      else if (action === 'step') { app.playing = false; await run(stepOnce); }
-      else if (action === 'speed') app.speed = Math.min(8, Math.max(0.5, Number(body.speed) || 1));
-      else if (action === 'reset') { app.playing = false; await run(boot); }
-      else if (action === 'jump') {
-        app.playing = false;
-        const target = app.events.findIndex((e, i) => i >= app.index && e.situationId === body.situationId);
-        if (target >= 0) await run(async () => { while (app.index < target) await stepOnce(); await stepOnce(); });
-      }
-      broadcast();
-      return send(res, 200, { ok: true, replay: agentState().replay });
-    }
+    if (p === '/api/reset' && req.method === 'POST') { await run(boot); return send(res, 200, { ok: true }); }
     if (p.match(/^\/api\/tickets\/[^/]+\/resolve$/) && req.method === 'POST') {
       const id = p.split('/')[3];
-      const out = await run(() => app.network.completeByHuman(id, body));
+      const out = await run(() => { if (clockNow() > app.engine.now) app.engine.now = clockNow(); return app.network.completeByHuman(id, body); });
       broadcast();
       return send(res, 200, { ok: true, learned: out?.learning?.learned?.map((l) => ({ kind: l.kind, id: l.item?.id, status: l.item?.status, note: l.note })) || [] });
     }
@@ -296,7 +252,8 @@ async function chat(reservationId, text) {
   const before = guestState(reservationId).conversation.length;
   await run(async () => {
     const e = app.engine;
-    const at = new Date(new Date(e.now).getTime() + 60000).toISOString();
+    const at = clockNow() > e.now ? clockNow() : new Date(new Date(e.now).getTime() + 1000).toISOString();
+    e.now = at;
     const r = await ingestSmart(e, { at, kind: 'guest_message', by: 'guest', text: text.trim(), refs: { reservationResourceId: reservationId } });
     r.main.signal.fromApp = true;
     await app.network.process();
@@ -308,5 +265,5 @@ async function chat(reservationId, text) {
 
 server.listen(PORT, () => {
   console.log(`arbio router UI → http://localhost:${PORT}  (${live ? `live LLM: ${llmConfig().modelId}` : 'offline fallback'})`);
-  run(boot).then(() => console.log(`ready: ${app.engine.incidents.length} cases after the 10:00 snapshot, ${app.events.length} timed events to replay`));
+  run(boot).then(() => console.log('ready: empty — cases appear only from guest messages'));
 });

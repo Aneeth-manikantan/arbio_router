@@ -17,7 +17,7 @@ import { readFileSync, writeFileSync, existsSync, mkdirSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { structured, llmAvailable } from './llm.mjs';
-import { LEARNER } from './prompts.mjs';
+import { LEARNER, ANSWER_MATCH } from './prompts.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const STOP = new Set('the and for you are can any our its this that with have from your there their what when where which would could should about into just will them they also been were please thanks thank hello hallo hola ciao some more than very here does doesn know like around near close want need tell is'.split(' '));
@@ -166,7 +166,8 @@ export class Learner {
     const enough = res.teach && this.cfg.teachAfterOne ? true : similar.length >= this.cfg.minExamples;
     if (!enough) return [{ kind: 'pending', note: `Seen ${similar.length}/${this.cfg.minExamples} times — will learn on repetition (or teach:true)` }];
     const examples = res.teach ? [res] : similar;
-    const sharedCues = examples.map((e) => e.cues).reduce((a, b) => a.filter((x) => b.includes(x)));
+    // One example: no cue conditions (too narrow to match the next similar case). Two or more: only the cues all share.
+    const sharedCues = examples.length >= 2 ? examples.map((e) => e.cues).reduce((a, b) => a.filter((x) => b.includes(x))) : [];
     // Conditions: only what ALL examples share, and never flat-specific tags; one taught example → no fact condition.
     const sharedFacts = examples.length >= 2 ? examples.map((e) => e.factTags).reduce((a, b) => a.filter((x) => b.includes(x))).filter((t) => !/^(amenity:|history:|kb_)/.test(t)) : [];
     const scope = this.widestScope(examples);
@@ -236,6 +237,21 @@ export class Learner {
       }
     }
     return best;
+  }
+
+  /**
+   * Meaning-based match (LLM): does the new question ask the same thing as a question a person already answered?
+   * Used when keyword overlap is too small (different wording or language). Only learned answers in scope are offered.
+   */
+  async matchAnswerSemantic(world, question, unitId) {
+    const cands = this.state.answers.filter((x) => x.status === 'active' && this.inScope(world, x.scope, unitId));
+    if (!cands.length) return null;
+    const qOf = (a) => a.examples.map((id) => this.state.resolutions.find((r) => r.id === id)?.question).filter(Boolean);
+    try {
+      const r = await structured({ system: ANSWER_MATCH.system, schema: ANSWER_MATCH.schema, user: ANSWER_MATCH.user({ question, candidates: cands.map((a) => ({ id: a.id, questions: qOf(a), answer: a.template })) }) });
+      const hit = cands.find((a) => a.id === r.data.matchId);
+      return hit && r.data.sameQuestion ? { answer: hit, shared: ['same meaning (LLM)'], jaccard: 1 } : null;
+    } catch { return null; }
   }
 
   matchSkill(world, ticket, incident) {

@@ -553,3 +553,17 @@ export class Engine {
     return { now: this.now, incidents: this.incidents, tickets: this.tickets, history: this.history, alerts: this.alerts };
   }
 }
+
+/**
+ * The guest's recent chat in this app (their messages and our sent replies), oldest first, up to `at`.
+ * Gives the LLM steps the context of short follow-ups ("and the wifi?", "what about tomorrow?").
+ */
+export function recentChat(engine, reservationId, at, n = 6) {
+  if (!reservationId) return [];
+  const atTs = new Date(at).getTime();
+  const out = [];
+  for (const s of engine.signals) if (s.kind === 'guest_message' && s.reservationId === reservationId && s.fromApp) out.push({ ts: new Date(s.at).getTime(), from: 'guest', text: s.text });
+  for (const inc of engine.incidents) for (const m of inc.guestMessages) if (m.reservationId === reservationId && m.status === 'sent_auto') out.push({ ts: new Date(m.sentAt || m.at).getTime(), from: 'Arbio', text: m.text });
+  return out.filter((m) => m.ts <= atTs).sort((a, b) => a.ts - b.ts).slice(-n)
+    .map((m) => ({ at: local(new Date(m.ts).toISOString()), from: m.from, text: m.text.slice(0, 300) }));
+}

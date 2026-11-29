@@ -125,6 +125,30 @@ The guest gets an immediate reply ("a colleague will get back to you by …") an
 
 ---
 
+## 3. End-to-end demo (both logins, about 5 minutes)
+
+**Setup:** start `node server.mjs`. Open **two windows** side by side: left = Arbio team (normal window), right = Guest (private window).
+
+| Step | Window | Do | What the audience sees |
+|---|---|---|---|
+| 1 | Team | Sign in as **Arbio team** (All teams) | The console starts at **0 tasks, 0 cases**, and the day replays by itself |
+| 2 | Team | Set speed **4×**, watch the **Console** for about 1 minute | Early guest messages arrive, dots fly from the Rulebook to the teams, and the metrics climb. At **10:00** the proactive check catches the lock battery, the wrong washing-machine promise, the door-code change and the double booking |
+| 3 | Team | **Jump to situation → S04** | The cold shower becomes a **building incident** (heating-maintenance email), with no technician, and Daniel (arriving tonight) is added to it. Click it in the feed: **Cases** shows the rules and reasons |
+| 4 | Guest | Sign in as **Laura** `5191412281` / `Bianchi`, ask *"Avete un lettino e un seggiolone?"* | An Italian reply within seconds: cot from storage in the building, high chair being organised |
+| 5 | Team | Watch the **Console** feed | Laura's message is routed: Cleaning brings the cot, Property Management orders the high chair, all automatic |
+| 6 | Guest | Log out, sign in as **Henrik** `DIR-90257` / `Lund`, ask *"Is there a pharmacy nearby that's open on Saturday?"* | "A colleague will get back to you by …": nothing in the data answers it |
+| 7 | Team | **Human queue**: open Henrik's card | The reason ("no source answers") and the brief |
+| 8 | Team | Type a reply (*"The Apotheke am Kanal on Sonnenallee is open Saturday until 18:00"*), tick **Do this automatically next time**, click **Resolve** | Toast: "Learned: answer …" |
+| 9 | Guest | Henrik sees the reply | The person's answer reaches the guest |
+| 10 | Guest | Log out, sign in as **Carlos** `HMBX94LK7E` / `Medina` (same building), ask *"Any pharmacy close by that's open on Saturday?"* | Answered **automatically** with Carlos's name; no card in the queue |
+| 11 | Team | Open **Learned** | The new learned answer, with its scope (property) and use count |
+| 12 | Team | Top bar **My team → Property Management** | The queue and graph focus on one team: only physical, owner and technician work remains for people |
+
+**What to say at the end:**
+- Every guest got an answer in their own language.
+- Each team only got the work it owns.
+- A person was needed only where it truly makes sense (here: no data about pharmacies), and the network learned from it immediately.
+
 ## Known limits
 
 - **Placeholder values:** compensation, limits and wait times are assumptions (see the README).

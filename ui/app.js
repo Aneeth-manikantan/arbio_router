@@ -1,4 +1,4 @@
-// App shell: session, routing, live updates (SSE), top bar, replay bar. Views live in /views.
+// App shell: session, routing, live updates (SSE), top bar. Views live in /views.
 import { api, esc, $, toast, initials } from './lib.js';
 import { renderLogin } from './views/login.js';
 import { renderConsole } from './views/console.js';
@@ -59,11 +59,12 @@ function renderShell() {
         <div class="brand"><div class="brand-mark"><i class="ti ti-route"></i></div>Arbio Router</div>
         <nav class="tabs" id="tabs"></nav>
         <div class="spacer"></div>
+        <span class="mode" id="clock"></span>
         <span class="mode" id="mode"></span>
         <select class="select" id="team" style="width:auto;height:32px;font-size:13px"></select>
         <div class="user"><div class="avatar">${esc(initials(store.me.name))}</div><button class="btn ghost sm" id="logout"><i class="ti ti-logout"></i></button></div>
       </header>
-      <main class="page"><div id="replay"></div><div id="view"></div></main>`;
+      <main class="page"><div id="view"></div></main>`;
     $('#logout').onclick = async () => { await api('logout', {}); store.me = null; start(); };
     $('#team').onchange = async (e) => { store.team = e.target.value; localStorage.setItem('team', store.team); await api('team', { team: store.team }); renderShell(); };
   }
@@ -72,40 +73,10 @@ function renderShell() {
   const teamSel = $('#team');
   if (!teamSel.options.length) teamSel.innerHTML = `<option value="all">All teams</option>${Object.entries(s.teams).filter(([k]) => !['technician', 'building_mgmt', 'owner'].includes(k)).map(([k, n]) => `<option value="${k}">${esc(n)}</option>`).join('')}`;
   teamSel.value = store.team;
-  renderReplay();
+  $('#clock').innerHTML = `<i class="ti ti-clock"></i>${esc(new Date(s.clock.local.replace(' ', 'T') + ':00').toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' }))} · ${esc(s.clock.local.slice(11))}`;
   const v = $('#view');
   if (store.view !== view) { v.innerHTML = ''; store.view = view; }
   (VIEWS[view] || renderConsole)(v);
-}
-
-function renderReplay() {
-  const s = store.state;
-  const r = s.replay;
-  const el = $('#replay');
-  const pct = r.total ? Math.round((r.index / r.total) * 100) : 0;
-  if (!el.firstChild) {
-    el.innerHTML = `
-      <div class="replay">
-        <button class="btn icon" id="rp-play" title="Play / pause"></button>
-        <button class="btn icon" id="rp-step" title="Next event"><i class="ti ti-player-skip-forward"></i></button>
-        <span class="clock" id="rp-clock"></span>
-        <div class="progress"><div id="rp-bar"></div></div>
-        <span class="next" id="rp-next"></span>
-        <div class="seg" id="rp-speed">${[1, 2, 4, 8].map((x) => `<button data-s="${x}">${x}×</button>`).join('')}</div>
-        <select class="select" id="rp-jump" style="width:190px;height:32px;font-size:13px"><option value="">Jump to situation…</option>${r.situations.map((x) => `<option value="${x.id}">${x.id} · ${esc(x.title)}</option>`).join('')}</select>
-        <button class="btn ghost sm" id="rp-reset" title="Back to 10:00"><i class="ti ti-rotate"></i>Reset</button>
-      </div>`;
-    $('#rp-play').onclick = () => api(`replay/${store.state.replay.playing ? 'pause' : 'play'}`, {}).then(refresh);
-    $('#rp-step').onclick = async (e) => { e.currentTarget.disabled = true; await api('replay/step', {}).catch((x) => toast(x.message)); e.currentTarget.disabled = false; refresh(); };
-    $('#rp-speed').onclick = (e) => { const sp = e.target.dataset.s; if (sp) api('replay/speed', { speed: Number(sp) }).then(refresh); };
-    $('#rp-jump').onchange = async (e) => { const id = e.target.value; if (!id) return; toast(`Replaying until ${id}…`); await api('replay/jump', { situationId: id }); e.target.value = ''; refresh(); };
-    $('#rp-reset').onclick = async () => { if (!confirm('Reset the day to 10:00? Learned lessons are kept.')) return; toast('Resetting to the 10:00 snapshot…'); await api('replay/reset', {}); refresh(); };
-  }
-  $('#rp-play').innerHTML = `<i class="ti ${r.playing ? 'ti-player-pause' : 'ti-player-play'}"></i>`;
-  $('#rp-clock').textContent = s.status === 'booting' ? 'Starting…' : `${new Date(s.clock.local.replace(' ', 'T') + ':00').toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' })} · ${s.clock.local.slice(11)}`;
-  $('#rp-bar').style.width = `${pct}%`;
-  $('#rp-next').innerHTML = r.next ? `<span class="faint">Next ${esc(r.next.at.slice(11))} · ${esc(r.next.situationId)}</span> ${esc(r.next.text)}` : 'End of the replay';
-  [...$('#rp-speed').children].forEach((b) => b.classList.toggle('on', Number(b.dataset.s) === r.speed));
 }
 
 // ---------------------------------------------------------------- boot

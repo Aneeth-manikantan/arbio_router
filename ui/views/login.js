@@ -37,7 +37,7 @@ export async function renderLogin(root, onLogin) {
         <p class="lp-lead">Every Arbio team is a node. A guest's message is understood, routed and solved across the teams automatically. A person steps in only when it truly needs one.</p>
         ${heroGraph}
         <div class="lp-points">
-          <div><i class="ti ti-bolt"></i><span><b>85%</b> solved automatically in the live replay</span></div>
+          <div><i class="ti ti-bolt"></i><span>Most requests solved without a person</span></div>
           <div><i class="ti ti-language"></i><span>Replies in the guest's own language</span></div>
           <div><i class="ti ti-school"></i><span>Learns from every case a person resolves</span></div>
         </div>
@@ -93,7 +93,7 @@ export async function renderLogin(root, onLogin) {
           <button class="btn accent lp-submit" type="submit">Sign in<i class="ti ti-arrow-right"></i></button>
         </form>
         <div class="lp-demo"><span class="label">What you'll see</span>
-          <div class="lp-list"><div><i class="ti ti-topology-star-3"></i>Live team network and replay of the day</div><div><i class="ti ti-user-check"></i>Only the tasks that need a person, with a brief</div><div><i class="ti ti-school"></i>Lessons the network learned, to approve</div></div>
+          <div class="lp-list"><div><i class="ti ti-topology-star-3"></i>Live team network as guests write in</div><div><i class="ti ti-user-check"></i>Only the tasks that need a person, with a brief</div><div><i class="ti ti-school"></i>Lessons the network learned, to approve</div></div>
         </div>`;
       $('#agent-form').onsubmit = async (e) => {
         e.preventDefault();
