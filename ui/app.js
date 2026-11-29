@@ -1,5 +1,5 @@
 // App shell: session, routing, live updates (SSE), top bar. Views live in /views.
-import { api, esc, $, toast, initials } from './lib.js';
+import { api, esc, $, toast, initials, SIDE } from './lib.js';
 import { renderLogin } from './views/login.js';
 import { renderConsole } from './views/console.js';
 import { renderCases } from './views/cases.js';
@@ -20,18 +20,20 @@ const TABS = [
 ];
 const VIEWS = { console: renderConsole, cases: renderCases, queue: renderQueue, chat: renderChat, learned: renderLearned };
 
+// Team views live under /team: /team (console), /team/cases/INC-0002, /team/queue/pm … — no hash in the URL.
 export function route() {
-  const [view, arg] = location.hash.replace(/^#\/?/, '').split('/');
-  return { view: view || 'console', arg };
+  const [view, arg] = location.pathname.replace(/^\/team\/?/, '').split('/').map(decodeURIComponent);
+  return { view: VIEWS[view] ? view : 'console', arg };
 }
-export const go = (hash) => { location.hash = hash; };
+const pathOf = (to) => { const p = to.replace(/^#?\/?/, '').replace(/^console\/?$/, ''); return p ? `/team/${p}` : '/team'; };
+export const go = (to) => { const url = pathOf(to); if (url !== location.pathname) history.pushState(null, '', url); renderShell(); };
 
 // ---------------------------------------------------------------- live updates
 let es = null;
 let refreshTimer = null;
 function connect() {
   es?.close();
-  es = new EventSource('/api/stream');
+  es = new EventSource(`/api/stream?as=${SIDE}`);
   es.addEventListener('update', () => { clearTimeout(refreshTimer); refreshTimer = setTimeout(refresh, 120); });
   es.onerror = () => { es.close(); setTimeout(connect, 2000); };
 }
@@ -59,8 +61,6 @@ function renderShell() {
         <div class="brand"><div class="brand-mark"><i class="ti ti-route"></i></div>Arbio Router</div>
         <nav class="tabs" id="tabs"></nav>
         <div class="spacer"></div>
-        <span class="mode" id="clock"></span>
-        <span class="mode" id="mode"></span>
         <select class="select" id="team" style="width:auto;height:32px;font-size:13px"></select>
         <div class="user"><div class="avatar">${esc(initials(store.me.name))}</div><button class="btn ghost sm" id="logout"><i class="ti ti-logout"></i></button></div>
       </header>
@@ -69,11 +69,9 @@ function renderShell() {
     $('#team').onchange = async (e) => { store.team = e.target.value; localStorage.setItem('team', store.team); await api('team', { team: store.team }); renderShell(); };
   }
   $('#tabs').innerHTML = TABS.map((t) => `<a class="tab ${view === t.id ? 'active' : ''}" href="#/${t.id}"><i class="ti ${t.icon}"></i><span class="label-t">${t.label}</span>${t.id === 'queue' && humanCount ? `<span class="count">${humanCount}</span>` : ''}${t.id === 'learned' && proposed ? `<span class="count">${proposed}</span>` : ''}</a>`).join('');
-  $('#mode').innerHTML = `<span class="${s.mode.startsWith('Live') ? 'live' : 'off'}"></span>${esc(s.mode)}`;
   const teamSel = $('#team');
   if (!teamSel.options.length) teamSel.innerHTML = `<option value="all">All teams</option>${Object.entries(s.teams).filter(([k]) => !['technician', 'building_mgmt', 'owner'].includes(k)).map(([k, n]) => `<option value="${k}">${esc(n)}</option>`).join('')}`;
   teamSel.value = store.team;
-  $('#clock').innerHTML = `<i class="ti ti-clock"></i>${esc(new Date(s.clock.local.replace(' ', 'T') + ':00').toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' }))} · ${esc(s.clock.local.slice(11))}`;
   const v = $('#view');
   if (store.view !== view) { v.innerHTML = ''; store.view = view; }
   (VIEWS[view] || renderConsole)(v);
@@ -81,15 +79,24 @@ function renderShell() {
 
 // ---------------------------------------------------------------- boot
 export async function start() {
+  // The landing page "/" only offers sign-in; each side lives at its own URL.
+  if (!SIDE) return renderLogin(root, (me) => { if (me.team) localStorage.setItem('team', me.team); location.href = me.role === 'guest' ? '/guest' : '/team'; });
   store.me = await api('me').catch(() => ({ role: null }));
   store.view = null;
   root.innerHTML = '';
   if (!store.me.role) return renderLogin(root, async (me) => { store.me = me; if (me.team) { store.team = me.team; localStorage.setItem('team', me.team); } await start(); });
   connect();
   if (store.me.role === 'guest') return renderGuest(root, {});
-  if (!location.hash) location.hash = '#/console';
+  if (location.hash.startsWith('#/')) history.replaceState(null, '', pathOf(location.hash)); // old #/ links
   await refresh();
 }
 
-window.addEventListener('hashchange', () => { if (store.me?.role === 'agent') renderShell(); });
+window.addEventListener('popstate', () => { if (store.me?.role === 'agent') renderShell(); });
+// In-app links are written as "#/cases/…"; open them as /team/… paths without a page reload.
+document.addEventListener('click', (e) => {
+  const a = e.target.closest('a[href^="#/"]');
+  if (!a || store.me?.role !== 'agent' || e.metaKey || e.ctrlKey) return;
+  e.preventDefault();
+  go(a.getAttribute('href'));
+});
 start();

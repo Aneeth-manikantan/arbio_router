@@ -12,6 +12,20 @@ const H = (id) => (['technician', 'building_mgmt', 'owner'].includes(id) ? 48 : 
 const PARTIES = new Set(['technician', 'building_mgmt', 'owner']);
 const SHORT = { guest_comm: 'Guest Communication', pm: 'Property Management', guest_experience: 'Guest Experience', central_ops: 'Central Ops', finops: 'FinOps', cleaning: 'Cleaning partner', technician: 'Technician', building_mgmt: 'Building mgmt', owner: 'Owner' };
 
+/**
+ * What the console shows for the selected team. "all" = everything. For one team: the cases that team worked on,
+ * every ticket in those cases (to show how they flowed), and the teams those tickets passed through.
+ */
+function scoped(s) {
+  if (store.team === 'all') return { all: true, incidents: s.incidents, tickets: s.tickets, bus: s.bus, caseIds: null, nodes: null };
+  const caseIds = new Set(s.tickets.filter((t) => t.team === store.team).map((t) => t.incidentId));
+  const tickets = s.tickets.filter((t) => caseIds.has(t.incidentId));
+  const ticketIds = new Set(tickets.map((t) => t.id));
+  const bus = s.bus.filter((b) => ticketIds.has(b.ticketId));
+  const nodes = new Set(['engine', store.team, ...tickets.map((t) => t.team), ...tickets.map((t) => t.waitingParty).filter(Boolean), ...bus.flatMap((b) => [b.from, b.to])]);
+  return { all: false, incidents: s.incidents.filter((i) => caseIds.has(i.id)), tickets, bus, caseIds, nodes };
+}
+
 const seen = { tickets: new Set(), bus: 0, actions: {}, human: new Set(), init: false, feed: new Set() };
 
 function graphSvg(nodes) {
@@ -21,10 +35,10 @@ function graphSvg(nodes) {
     const key = [id, to].sort().join('|');
     if (edges.has(key) || !POS[to]) continue;
     edges.add(key);
-    lines.push(`<line class="g-edge" x1="${POS[id][0]}" y1="${POS[id][1]}" x2="${POS[to][0]}" y2="${POS[to][1]}"/>`);
+    lines.push(`<line class="g-edge" data-a="${id}" data-b="${to}" x1="${POS[id][0]}" y1="${POS[id][1]}" x2="${POS[to][0]}" y2="${POS[to][1]}"/>`);
   }
   const internal = ['guest_comm', 'pm', 'guest_experience', 'central_ops', 'finops', 'cleaning'];
-  const engineLines = internal.map((id) => `<line class="g-edge engine" x1="${POS.engine[0]}" y1="${POS.engine[1]}" x2="${POS[id][0]}" y2="${POS[id][1]}"/>`).join('');
+  const engineLines = internal.map((id) => `<line class="g-edge engine" data-a="engine" data-b="${id}" x1="${POS.engine[0]}" y1="${POS.engine[1]}" x2="${POS[id][0]}" y2="${POS[id][1]}"/>`).join('');
   const box = (id, title, sub, cls = '') => {
     const [x, y] = POS[id]; const w = W(id), h = H(id);
     return `<g class="g-node ${cls}" id="gn-${id}" data-id="${id}" transform="translate(${x - w / 2},${y - h / 2})" style="cursor:pointer">
@@ -63,26 +77,38 @@ function pulse(id) {
   g.classList.remove('pulse'); void g.getBBox(); g.classList.add('pulse');
 }
 
-function updateGraph(s) {
+function updateGraph(s, sc) {
   for (const [id, n] of Object.entries(s.nodes)) {
     const sub = $(`#gs-${id}`);
     if (!sub) continue;
-    const auto = n.counters.auto + n.counters.handoff;
+    // Whole network: the node's own counters. One team: counted only over the tickets in that team's cases.
+    let auto, person, waiting, asked;
+    if (sc.all) { auto = n.counters.auto + n.counters.handoff; person = n.humanQueue; waiting = n.waiting; asked = n.counters.waiting; }
+    else {
+      const mine = sc.tickets.filter((t) => t.team === id);
+      auto = mine.filter((t) => t.resolution === 'auto').length;
+      person = mine.filter((t) => t.status === 'needs_human').length;
+      waiting = PARTIES.has(id) ? sc.tickets.filter((t) => t.status === 'waiting_external' && t.waitingParty === id).length : mine.filter((t) => t.status === 'waiting_external').length;
+      asked = sc.tickets.filter((t) => t.waitingParty === id).length;
+    }
     const parts = PARTIES.has(id)
-      ? [n.waiting ? `<tspan class="wait">${n.waiting} waiting</tspan>` : `<tspan>${n.counters.waiting} asked</tspan>`]
-      : [`<tspan>${auto} auto</tspan>`, n.humanQueue ? `<tspan class="human"> · ${n.humanQueue} person</tspan>` : '', n.waiting ? `<tspan class="wait"> · ${n.waiting} waiting</tspan>` : ''];
+      ? [waiting ? `<tspan class="wait">${waiting} waiting</tspan>` : `<tspan>${asked} asked</tspan>`]
+      : [`<tspan>${auto} auto</tspan>`, person ? `<tspan class="human"> · ${person} person</tspan>` : '', waiting ? `<tspan class="wait"> · ${waiting} waiting</tspan>` : ''];
     sub.innerHTML = parts.join('');
     const g = $(`#gn-${id}`);
-    g.classList.toggle('has-human', n.humanQueue > 0);
+    g.classList.toggle('dim', !sc.all && !sc.nodes.has(id));
+    g.classList.toggle('has-human', person > 0);
     g.classList.toggle('mine', store.team !== 'all' && store.team === id);
     const sig = n.lastAction ? `${n.lastAction.ticketId}|${n.lastAction.outcome}` : '';
     if (seen.init && sig && seen.actions[id] !== sig) pulse(id);
     seen.actions[id] = sig;
   }
+  for (const l of document.querySelectorAll('#c-graph .g-edge')) l.classList.toggle('dim', !sc.all && !(sc.nodes.has(l.dataset.a) && sc.nodes.has(l.dataset.b)));
   const handoffTickets = new Set(s.bus.map((b) => b.ticketId));
   if (seen.init) {
-    for (const b of s.bus.slice(seen.bus)) animateDot(b.from, b.to, b.byHuman ? 'human' : '');
-    for (const t of s.tickets) if (!seen.tickets.has(t.id) && !handoffTickets.has(t.id)) animateDot('engine', t.team, 'engine');
+    const inScope = new Set(sc.tickets.map((t) => t.id));
+    for (const b of s.bus.slice(seen.bus)) if (inScope.has(b.ticketId)) animateDot(b.from, b.to, b.byHuman ? 'human' : '');
+    for (const t of s.tickets) if (!seen.tickets.has(t.id) && !handoffTickets.has(t.id) && inScope.has(t.id)) animateDot('engine', t.team, 'engine');
   }
   seen.bus = s.bus.length;
   for (const t of s.tickets) seen.tickets.add(t.id);
@@ -123,8 +149,9 @@ function feedItem(h, s) {
 
 export function renderConsole(el) {
   const s = store.state;
-  const m = s.metrics;
-  const humanTotal = s.tickets.filter((t) => t.status === 'needs_human').length;
+  const sc = scoped(s);
+  const m = sc.all ? s.metrics : teamMetrics(sc);
+  const humanTotal = sc.tickets.filter((t) => t.status === 'needs_human').length;
   if (!$('#c-graph', el)) {
     seen.init = false; seen.tickets = new Set(); seen.bus = 0; seen.feed = new Set(); seen.feedInit = false;
     el.innerHTML = `
@@ -132,7 +159,7 @@ export function renderConsole(el) {
       <div class="metrics" id="c-metrics"></div>
       <div class="grid-console">
         <div class="card">
-          <div class="card-h"><h2>Team network</h2><span class="faint" style="font-size:12.5px">live · click a team to see its work</span></div>
+          <div class="card-h"><h2>Team network</h2><span class="faint" style="font-size:12.5px" id="c-scope"></span></div>
           <div class="graph-wrap" id="c-graph">${graphSvg(s.nodes)}</div>
           <div class="legend"><span><i class="dot" style="background:var(--text)"></i>new ticket from the rulebook</span><span><i class="dot" style="background:var(--accent)"></i>handoff between teams</span><span><i class="dot" style="background:#e0a100"></i>needs a person</span><span><i class="dot" style="background:var(--wait)"></i>waiting on a partner</span></div>
         </div>
@@ -146,6 +173,7 @@ export function renderConsole(el) {
     $('#c-feed', el).onclick = (e) => { const it = e.target.closest('.feed-item'); if (it?.dataset.inc) nav(`#/cases/${it.dataset.inc}`); };
     $('#c-proactive', el).onclick = (e) => { const it = e.target.closest('[data-inc]'); if (it) nav(`#/cases/${it.dataset.inc}`); };
   }
+  $('#c-scope', el).textContent = sc.all ? 'live · click a team to see its work' : `live · only the flow of ${s.teams[store.team] || store.team}'s cases`;
   $('#c-banner', el).innerHTML = s.status === 'booting' ? '<div class="banner"><span class="spin"></span>Starting…</div>' : s.bootError ? `<div class="banner">Started with a warning: ${esc(s.bootError)}</div>` : '';
   $('#c-metrics', el).innerHTML = `
     <div class="metric"><div class="k"><i class="ti ti-bolt"></i>Solved automatically</div><div class="v">${Math.round((m.autoRate || 0) * 100)}%</div><div class="s">${m.ticketsAuto || 0} of ${(m.ticketsAuto || 0) + (m.ticketsHuman || 0)} team tasks</div></div>
@@ -153,14 +181,42 @@ export function renderConsole(el) {
     <div class="metric"><div class="k"><i class="ti ti-user"></i>Needs a person</div><div class="v">${humanTotal}</div><div class="s">each with a reason</div></div>
     <div class="metric"><div class="k"><i class="ti ti-hourglass"></i>Waiting on partners</div><div class="v">${m.ticketsWaitingExternal || 0}</div><div class="s">technician · owner · building</div></div>
     <div class="metric"><div class="k"><i class="ti ti-arrows-exchange"></i>Team handoffs</div><div class="v">${m.handoffs || 0}</div><div class="s">along the network</div></div>`;
-  updateGraph(s);
-  const feed = [...s.feed].reverse().filter((h) => !/^(cleaning_finished|recheck|guide_checked)$/.test(h.change)).slice(0, 70);
-  $('#c-feed', el).innerHTML = feed.length ? feed.map((h) => feedItem(h, s)).join('') : '<div class="empty" style="padding:30px">Waiting for guests. Sign in as a guest in another window and send a message.</div>';
+  updateGraph(s, sc);
+  const feed = [...s.feed].reverse().filter((h) => !/^(cleaning_finished|recheck|guide_checked)$/.test(h.change) && (sc.all || ownEvent(h, s))).slice(0, 70);
+  $('#c-feed', el).innerHTML = feed.length ? feed.map((h) => feedItem(h, s)).join('') : `<div class="empty" style="padding:30px">${sc.all ? 'Waiting for guests. Sign in as a guest in another window and send a message.' : 'Nothing for this team yet.'}</div>`;
   seen.feedInit = true;
   setTimeout(() => document.querySelectorAll('.feed-item.new').forEach((x) => x.classList.remove('new')), 1600);
-  const pro = s.incidents.filter((i) => i.proactive);
+  const pro = sc.incidents.filter((i) => i.proactive);
   $('#c-proactive', el).innerHTML = pro.length
     ? `<div style="display:flex;flex-wrap:wrap;gap:8px">${pro.map((i) => `<button class="btn sm" data-inc="${i.id}">${prioDot(i.priority)}${caseIcon(i.caseType)}${esc(i.label)}<span class="faint">· ${esc((i.units[0] || '').replace(/^\w+ /, ''))}</span></button>`).join('')}</div>
        ${s.alerts.map((a) => `<div class="fact" style="margin-top:10px"><b>${a.kind === 'knowledge_outdated' ? 'Outdated knowledge' : 'Contradiction'}:</b> ${esc(a.text)}</div>`).join('')}`
     : '<span class="muted">Nothing yet.</span>';
+}
+
+/** The same metrics as the network-wide ones, counted over one team's cases. */
+function teamMetrics(sc) {
+  const done = sc.tickets.filter((t) => t.resolution);
+  const auto = done.filter((t) => t.resolution === 'auto').length;
+  const human = done.filter((t) => t.resolution === 'human').length;
+  return {
+    autoRate: auto + human ? auto / (auto + human) : 0, ticketsAuto: auto, ticketsHuman: human,
+    incidentsOpen: sc.incidents.filter((i) => i.status !== 'closed').length, incidentsClosed: sc.incidents.filter((i) => i.status === 'closed').length,
+    ticketsWaitingExternal: sc.tickets.filter((t) => t.status === 'waiting_external').length, handoffs: sc.bus.length,
+  };
+}
+
+/**
+ * Live feed for one team: only that team's own work — its tickets (created, done, waiting, needs a person, handoffs to or
+ * from it) and the open/close of cases it works on. Guest messages belong to Guest Communication. The supervisor sees all.
+ */
+function ownEvent(h, s) {
+  const team = store.team;
+  if (h.ticketId) {
+    const t = s.tickets.find((x) => x.id === h.ticketId);
+    if (t?.team === team) return true;
+    // Another team's ticket: only the moment this team handed it over, not that team's own progress.
+    return /^ticket_created/.test(h.change || '') && s.bus.some((b) => b.ticketId === h.ticketId && b.from === team);
+  }
+  if (/^guest_message/.test(h.change || '')) return team === 'guest_comm' && s.tickets.some((t) => t.incidentId === h.incidentId && t.team === team);
+  return /^(incident_opened|incident_closed|proactive|scope_promoted)/.test(h.change || '') && s.tickets.some((t) => t.incidentId === h.incidentId && t.team === team);
 }

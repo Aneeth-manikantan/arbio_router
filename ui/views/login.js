@@ -1,6 +1,6 @@
-import { api, esc, $ } from '../lib.js';
+import { api, esc, $, SIDE } from '../lib.js';
 
-let mode = localStorage.getItem('loginMode') || 'guest';
+let mode = SIDE || localStorage.getItem('loginMode') || 'guest';
 
 const heroGraph = `
 <svg viewBox="0 0 420 260" class="hero-graph" aria-hidden="true">
@@ -59,15 +59,16 @@ export async function renderLogin(root, onLogin) {
           <button class="btn primary lp-submit" type="submit">Open my stay<i class="ti ti-arrow-right"></i></button>
           <div class="error" id="guest-err" hidden></div>
         </form>
-        <div class="lp-demo"><span class="label">Try a demo guest</span>
-          <div class="demo-guests">${guests.map((g) => `<button type="button" data-b="${esc(g.booking)}" data-l="${esc(g.lastName)}" title="${esc(g.situationTitle)}">${esc(g.name)}<span>${esc(g.situation)}</span></button>`).join('')}</div>
+        <div class="lp-demo"><span class="label">Try a demo guest <span class="faint">(sends their question)</span></span>
+          <div class="demo-guests">${guests.map((g) => `<button type="button" data-b="${esc(g.booking)}" data-l="${esc(g.lastName)}" data-q="${esc(g.question || '')}" title="${esc(g.question || g.situationTitle)}">${esc(g.name)}<span>${esc(g.situation)}</span></button>`).join('')}</div>
         </div>`;
       card.querySelector('.demo-guests').onclick = (e) => {
         const b = e.target.closest('button');
         if (!b) return;
-        $('#booking').value = b.dataset.b;
-        $('#last').value = b.dataset.l;
-        $('#guest-form').requestSubmit();
+        // Fresh chat for this guest, then the guest view sends their demo question through the full flow.
+        api('login', { role: 'guest', booking: b.dataset.b, lastName: b.dataset.l, fresh: true })
+          .then((me) => { if (b.dataset.q) sessionStorage.setItem('demoQuestion', b.dataset.q); onLogin(me); })
+          .catch((x) => { const err = $('#guest-err'); err.textContent = x.message; err.hidden = false; });
       };
       $('#guest-form').onsubmit = async (e) => {
         e.preventDefault();
@@ -105,6 +106,7 @@ export async function renderLogin(root, onLogin) {
   root.querySelector('.lp-switch').onclick = (e) => {
     const b = e.target.closest('button');
     if (!b || b.dataset.m === mode) return;
+    if (SIDE) { location.href = b.dataset.m === 'guest' ? '/guest' : '/team'; return; } // each side has its own URL
     mode = b.dataset.m;
     localStorage.setItem('loginMode', mode);
     paint();

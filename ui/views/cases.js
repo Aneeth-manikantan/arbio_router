@@ -1,5 +1,5 @@
 // Cases: list + timeline of one case (signals → rules fired and why → team tickets → guest messages, facts used).
-import { api, esc, $, prioDot, caseChip, scopeChip, ticketChip, caseIcon } from '../lib.js';
+import { api, esc, $, prioDot, caseChip, scopeChip, caseIcon } from '../lib.js';
 import { store, route, go } from '../app.js';
 
 let filter = 'all';
@@ -41,30 +41,140 @@ async function renderDetail(box, id) {
   if (!d) { box.innerHTML = '<div class="empty">Case not found.</div>'; return; }
   const key = JSON.stringify([d.status, d.priority, d.tickets.map((t) => t.status + t.priority), d.history.length, d.messages.length]);
   if (detailCache.id === id && detailCache.key === key) return;
+  const open = detailCache.id === id ? [...box.querySelectorAll('details[open]')].map((x) => x.dataset.k) : [];
   detailCache = { id, key };
+  box.innerHTML = detailHtml(d);
+  for (const k of open) box.querySelector(`details[data-k="${k}"]`)?.setAttribute('open', '');
+}
+
+// ---------------------------------------------------------------- case detail, written for a supervisor
+// Order: what happened in one line → the 4-step story → conversation → what each team did → why (rules) → details on demand.
+
+const time = (local) => (local || '').slice(11, 16);
+const PRIO = { urgent: 'Urgent', high: 'High', medium: 'Medium', low: 'Low' };
+const RES = { email: 'email', guest: 'guest', guest_message: 'Guest' };
+
+/** "Answered (llm, sources: a, b): "…"" → "Answered: "…"" — internal ids stay out of the admin view. */
+const cleanAction = (a) => String(a).replace(/\s*\((?:llm|keywords|offline)[^)]*\)/i, '').replace(/\b(?:kne|unt|rsv|job)-[\w.-]+/g, '').replace(/\(\s*\)|sources?:\s*,?/g, '').replace(/\s{2,}/g, ' ').trim();
+
+function statusOf(d) {
+  const human = d.tickets.filter((t) => t.status === 'needs_human').length;
+  const waiting = d.tickets.filter((t) => t.status === 'waiting_external').length;
+  if (d.status === 'closed') return { cls: 'auto', icon: 'ti-circle-check', text: 'Closed' };
+  if (human) return { cls: 'human', icon: 'ti-user', text: `Needs a person (${human})` };
+  if (waiting) return { cls: 'wait', icon: 'ti-hourglass', text: 'Waiting on a partner' };
+  return { cls: 'accent', icon: 'ti-loader-2', text: 'In progress' };
+}
+
+function oneLine(d) {
+  const auto = d.tickets.filter((t) => t.resolution === 'auto').length;
+  const human = d.tickets.filter((t) => t.status === 'needs_human').length;
+  const teams = new Set(d.tickets.map((t) => t.teamName)).size;
+  const who = d.guests[0] ? d.guests[0].split(' ')[0] : 'A guest';
+  const what = d.proactive ? 'The network spotted this before any guest noticed' : `${who} wrote in`;
+  const did = `${d.tickets.length} task${d.tickets.length === 1 ? '' : 's'} went to ${teams} team${teams === 1 ? '' : 's'}`;
+  const how = human ? `${auto} handled automatically, ${human} need${human === 1 ? 's' : ''} a person` : auto === d.tickets.length && auto ? 'all handled automatically' : `${auto} handled automatically`;
+  return `${what}. ${did} — ${how}${d.guestInformed ? ', and the guest got a reply' : ''}.`;
+}
+
+function steps(d) {
+  const sig = d.signals[0];
+  const cls = sig?.classified;
+  const human = d.tickets.filter((t) => t.status === 'needs_human').length;
+  const auto = d.tickets.filter((t) => t.resolution === 'auto').length;
+  const teams = [...new Set(d.tickets.map((t) => t.teamName))];
+  const st = statusOf(d);
+  const items = [
+    { icon: d.proactive ? 'ti-eye' : 'ti-message', title: d.proactive ? 'Spotted early' : 'Guest wrote', sub: sig ? `${time(sig.local)} · ${d.proactive ? 'from the data' : esc(d.guests[0] || 'guest')}` : '', state: 'done' },
+    { icon: 'ti-brain', title: `Understood: ${esc(d.label)}`, sub: `${PRIO[d.priority] || d.priority} priority${cls?.by ? ` · by ${cls.by === 'llm' ? 'the model' : 'keywords'}` : ''}`, state: 'done' },
+    { icon: 'ti-route', title: `Routed to ${teams.length} team${teams.length === 1 ? '' : 's'}`, sub: esc(teams.join(', ') || '—'), state: 'done' },
+    { icon: st.icon, title: human ? `${human} for a person` : d.status === 'closed' ? 'Resolved' : 'In progress', sub: `${auto} of ${d.tickets.length} automatic${d.guestInformed ? ' · guest replied' : ''}`, state: human ? 'human' : d.status === 'closed' ? 'done' : 'active' },
+  ];
+  return `<div class="cd-steps">${items.map((x) => `<div class="cd-step ${x.state}"><div class="cd-dot"><i class="ti ${x.icon}"></i></div><div class="cd-st">${x.title}</div><div class="cd-ss">${x.sub}</div></div>`).join('')}</div>`;
+}
+
+function conversation(d) {
+  const ins = d.signals.filter((s) => s.kind === 'guest_message').map((s) => ({ at: s.at, local: s.local, from: 'guest', text: s.text }));
+  const outs = d.messages.filter((m) => m.status === 'sent_auto').map((m) => ({ at: m.sentAt || m.at, local: m.local, from: 'arbio', text: m.text, via: m.via }));
+  const all = [...ins, ...outs].sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : a.from === 'guest' ? -1 : 1));
+  if (!all.length) return '';
+  return `<div class="section"><h3><i class="ti ti-messages"></i>Conversation</h3><div class="cd-chat">${all.map((m) => `
+    <div class="cd-b ${m.from}"><div class="cd-bm">${m.from === 'guest' ? esc(d.guests[0] || 'Guest') : `Arbio${m.via?.startsWith('learned') ? ' · learned answer' : m.via === 'llm' ? '' : ''}`} · ${time(m.local)}</div>${esc(m.text)}</div>`).join('')}</div></div>`;
+}
+
+function teamWork(d) {
+  const byTeam = {};
+  for (const t of d.tickets) (byTeam[t.teamName] ||= []).push(t);
+  const icon = (t) => (t.status === 'needs_human' ? ['human', 'ti-user'] : t.status === 'waiting_external' ? ['wait', 'ti-hourglass'] : t.status === 'done' ? ['auto', t.resolution === 'auto' ? 'ti-bolt' : 'ti-user-check'] : t.status === 'cancelled' ? ['', 'ti-x'] : ['accent', 'ti-loader-2']);
+  const label = (t) => (t.status === 'needs_human' ? 'needs a person' : t.status === 'waiting_external' ? `waiting for ${t.waitingParty || 'a partner'}` : t.status === 'done' ? (t.resolution === 'auto' ? 'done automatically' : 'done by a person') : t.status === 'cancelled' ? 'not needed' : 'in progress');
+  return `<div class="section"><h3><i class="ti ti-users-group"></i>What each team did</h3>${Object.entries(byTeam).map(([team, ts]) => `
+    <div class="cd-team"><div class="cd-tn">${esc(team)}</div>${ts.map((t) => { const [c, ic] = icon(t); return `
+      <div class="cd-task ${c}"><span class="cd-ti"><i class="ti ${ic}"></i></span><div style="min-width:0">
+        <div class="cd-tt">${esc(t.title.replace(/\s*\((?:support skill)\)/, ''))} <span class="cd-tl ${c}">${esc(label(t))}</span></div>
+        ${t.actions.length && t.status !== 'needs_human' ? `<div class="cd-ta">${esc(cleanAction(t.actions[0]))}</div>` : ''}
+        ${t.status === 'needs_human' ? `<div class="cd-why"><b>Why a person:</b> ${esc(t.humanReasonText || t.humanReason || '')}<div>${esc(t.brief || '')}</div><a class="btn sm" href="#/queue/${esc(t.team)}" style="margin-top:8px"><i class="ti ti-arrow-right"></i>Open in the queue</a></div>` : ''}
+      </div></div>`; }).join('')}</div>`).join('')}</div>`;
+}
+
+function why(d) {
+  if (!d.decision?.because?.length) return '';
+  const rows = d.decision.because.map((b) => { const [rid, ...rest] = b.split(': '); return { rid, text: rest.join(': ') || rid }; });
+  return `<div class="section"><h3><i class="ti ti-scale"></i>Why the network decided this</h3>
+    <ul class="cd-why-list">${rows.map((r) => `<li><span>${esc(r.text)}</span><span class="cd-rule">${esc(r.rid)}</span></li>`).join('')}</ul>
+    ${d.flags.length ? `<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px">${d.flags.map((f) => `<span class="chip human"><i class="ti ti-flag"></i>${esc(f.replace(/_/g, ' '))}</span>`).join('')}</div>` : ''}
+    ${d.offers.length ? `<div class="faint" style="font-size:12.5px;margin-top:8px">May offer the guest: ${esc(d.offers.map((o) => o.replace(/_/g, ' ')).join(' · '))}</div>` : ''}</div>`;
+}
+
+/** History entries in plain words; internal bookkeeping lines are left out. */
+function humanize(h, d) {
+  const c = h.change || '';
+  const t = h.ticketId ? d.tickets.find((x) => x.id === h.ticketId) : null;
+  const tt = t ? `${t.teamName}: ${t.title}` : '';
+  let m;
+  if (c.startsWith('incident_opened')) return ['case', 'Case opened'];
+  if ((m = c.match(/^ticket_created \[(.+?)\] (.+?) \(/))) return ['', `Task for ${m[1]}: ${m[2]}`];
+  if (/→ needs_human/.test(c)) return ['human', `Sent to a person · ${tt}`];
+  if (/needs_human → done/.test(c)) return ['auto', `Resolved by a person · ${tt}`];
+  if (/→ done/.test(c)) return ['auto', `Done automatically · ${tt}`];
+  if (/→ waiting_external/.test(c)) return ['wait', `Waiting for ${t?.waitingParty || 'a partner'} · ${tt}`];
+  if (/→ cancelled/.test(c)) return ['', `Not needed · ${tt}`];
+  if ((m = c.match(/^priority:? (\w+) → (\w+)/))) return ['', `Priority ${m[1]} → ${m[2]}`];
+  if (c.startsWith('flag')) return ['', `Flagged: ${c.replace(/^flag:? ?/, '').replace(/_/g, ' ')}`];
+  if (c.startsWith('guest_message') && c.includes('sent')) return ['auto', 'Reply sent to the guest'];
+  if (c === 'incident_closed') return ['auto', 'Case closed'];
+  if (c.startsWith('scope_promoted')) return ['case', 'Became a building incident'];
+  if (c.startsWith('learned')) return ['auto', `Learned ${c.replace('learned ', '')}`];
+  return null;
+}
+
+function more(d) {
   const tl = [
-    ...d.signals.map((s) => ({ at: s.at, local: s.local, cls: 'signal', html: `<b>${esc(s.kind.replace(/_/g, ' '))}</b> <span class="muted">from ${esc(s.by || 'system')}</span><div style="margin-top:2px">"${esc(s.text)}"</div>${s.classified ? `<div class="why">understood (${esc(s.classified.by)}): ${esc(s.classified.caseType)}${s.classified.cues.length ? ` · ${esc(s.classified.cues.join(', '))}` : ''}</div>` : ''}` })),
-    ...d.history.filter((h) => !/^ticket_created/.test(h.change)).map((h) => ({ at: h.at, local: h.local, cls: /needs_human/.test(h.change) ? 'human' : /→ done|closed/.test(h.change) ? 'auto' : '', html: `${esc(h.change)}${h.reason ? `<div class="why">${esc(h.reason)}</div>` : ''}` })),
+    ...d.signals.map((s) => ({ at: s.at, local: s.local, cls: 'signal', text: `${s.kind === 'guest_message' ? 'Guest' : esc(s.by || 'System')}: "${esc(s.text.slice(0, 140))}${s.text.length > 140 ? '…' : ''}"` })),
+    ...d.history.map((h) => { const x = humanize(h, d); return x && { at: h.at, local: h.local, cls: x[0], text: esc(x[1]) }; }).filter(Boolean),
   ].sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0));
-  box.innerHTML = `<div class="detail">
-    <div class="head"><div style="width:40px;height:40px;border-radius:12px;background:var(--accent-bg);color:var(--accent);display:grid;place-items:center;font-size:20px">${caseIcon(d.caseType)}</div>
+  const facts = d.decision?.facts || [];
+  return `<div class="section cd-more">
+    <details data-k="tl"><summary><i class="ti ti-timeline"></i>Step-by-step timeline <span class="faint">${tl.length} events</span></summary>
+      <div class="timeline" style="margin-top:10px">${tl.map((x) => `<div class="tl ${x.cls}"><span class="when">${esc(time(x.local))}</span>${x.text}</div>`).join('')}</div></details>
+    ${facts.length ? `<details data-k="facts"><summary><i class="ti ti-database"></i>Facts the network checked <span class="faint">${facts.length}</span></summary>
+      <div style="margin-top:10px">${facts.slice(0, 10).map((f) => `<div class="fact">${esc(f.text)}</div>`).join('')}</div></details>` : ''}
+  </div>`;
+}
+
+function detailHtml(d) {
+  const st = statusOf(d);
+  return `<div class="detail">
+    <div class="head"><div class="cd-icon">${caseIcon(d.caseType)}</div>
       <div style="flex:1;min-width:0"><h1 style="font-size:19px">${esc(d.label)}</h1>
-        <div class="muted" style="font-size:13px">${esc(d.guests.join(', ') || 'no guest')} · ${esc(d.units.join(', '))} · opened ${esc(d.signals[0]?.local?.slice(5) || '')}</div>
-        <div style="display:flex;gap:6px;margin-top:8px;flex-wrap:wrap">${prioDot(d.priority)}<span class="chip">${esc(d.priority)}</span>${scopeChip(d.scope)}${caseChip(d)}${d.flags.map((f) => `<span class="chip human"><i class="ti ti-flag"></i>${esc(f.replace(/_/g, ' '))}</span>`).join('')}${d.offers.map((o) => `<span class="chip outline">offer: ${esc(o.replace(/_/g, ' '))}</span>`).join('')}</div>
-      </div>
-      <div style="text-align:right;font-size:12px" class="muted">${d.fixConfirmed ? '<div><i class="ti ti-check"></i> fix confirmed</div>' : ''}${d.guestInformed ? '<div><i class="ti ti-message-check"></i> guest informed</div>' : ''}</div></div>
-
-    ${d.decision ? `<div class="section"><h3><i class="ti ti-scale"></i>Why the network decided this</h3><div class="because">${d.decision.because.map((b) => { const [rid, ...rest] = b.split(': '); return `<div><code>${esc(rid)}</code><span>${esc(rest.join(': '))}</span></div>`; }).join('')}</div></div>` : ''}
-
-    <div class="section"><h3><i class="ti ti-users-group"></i>Work per team</h3>${d.tickets.map((t) => `
-      <div class="ticket"><div><b style="font-weight:500">${esc(t.teamName)}</b><div class="faint" style="font-size:12px">${esc(t.priority)} · due ${esc((t.dueLocal || '').slice(5))}</div></div>
-        <div><div>${esc(t.title)}</div>${t.actions.length ? `<div class="actions">${t.actions.map(esc).join(' · ')}</div>` : ''}${t.brief ? `<div class="actions" style="color:var(--human)">${esc(t.humanReasonText || '')}: ${esc(t.brief)}</div>` : ''}</div>
-        <div>${ticketChip(t)}</div></div>`).join('') || '<span class="muted">No tickets.</span>'}</div>
-
-    ${d.messages.length ? `<div class="section"><h3><i class="ti ti-message"></i>Messages to the guest</h3>${d.messages.map((m) => `<div class="msg-out"><div class="faint" style="font-size:11.5px;margin-bottom:3px">${esc(m.local?.slice(11) || '')} · to ${esc(m.to || 'guest')} · ${esc(m.status.replace('_', ' '))}${m.via ? ` · ${esc(m.via)}` : ''}</div>${esc(m.text)}</div>`).join('')}</div>` : ''}
-
-    ${d.decision?.facts?.length ? `<div class="section"><h3><i class="ti ti-bulb"></i>Facts the decision used</h3>${d.decision.facts.slice(0, 8).map((f) => `<div class="fact">${esc(f.text)}</div>`).join('')}</div>` : ''}
-
-    <div class="section"><h3><i class="ti ti-timeline"></i>Timeline</h3><div class="timeline">${tl.map((x) => `<div class="tl ${x.cls}"><span class="when">${esc(x.local?.slice(5) || '')}</span>${x.html}</div>`).join('')}</div></div>
+        <div class="muted" style="font-size:13px">${esc(d.guests.join(', ') || 'no guest')} · ${esc(d.units.join(', '))}</div></div>
+      <div style="display:flex;flex-direction:column;align-items:flex-end;gap:6px">
+        <span class="chip ${st.cls}"><i class="ti ${st.icon}"></i>${st.text}</span>
+        <span class="faint" style="font-size:12px">${prioDot(d.priority)} ${PRIO[d.priority] || d.priority}${d.scope && d.scope !== 'reservation' ? ` · ${esc(d.scope)}` : ''}</span></div></div>
+    <p class="cd-summary">${esc(oneLine(d))}</p>
+    ${steps(d)}
+    ${conversation(d)}
+    ${teamWork(d)}
+    ${why(d)}
+    ${more(d)}
   </div>`;
 }

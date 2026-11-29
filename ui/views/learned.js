@@ -7,7 +7,10 @@ const actions = (it) => (it.status === 'proposed' ? `<div style="display:flex;ga
 const scope = (sc) => (sc ? `<span class="chip outline">${esc(sc.level)}</span>` : '');
 
 export function renderLearned(el) {
-  const L = store.state.learning;
+  const all = store.state.learning;
+  const tm = store.team;
+  // One team: only lessons that team uses (answers are given by Guest Communication).
+  const L = tm === 'all' ? all : { ...all, answers: tm === 'guest_comm' ? all.answers : [], skills: all.skills.filter((k) => k.team === tm), rules: all.rules.filter((r) => (r.then?.tickets || []).some((t) => t.team === tm)) };
   const section = (title, icon, items, body, emptyText) => `<div class="card"><div class="card-h"><i class="ti ${icon}"></i><h2>${title}</h2><span class="chip">${items.length}</span></div>
     ${items.length ? items.map((it) => `<div class="lcard"><div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap"><span class="mono">${esc(it.id)}</span>${statusChip(it.status)}${scope(it.scope)}<span class="faint" style="margin-left:auto;font-size:12px">${it.examples?.length || 0} example(s)${it.uses !== undefined ? ` · used ${it.uses}×` : ''}</span></div>${body(it)}${actions(it)}</div>`).join('') : `<div class="card-b muted" style="font-size:13px">${emptyText}</div>`}</div>`;
   el.innerHTML = `

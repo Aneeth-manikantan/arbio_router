@@ -141,6 +141,8 @@ function guestState(rid) {
   for (const s of e.signals.filter((s) => s.kind === 'guest_message' && s.reservationId === rid && !s.fromApp && !(conv?.messages || []).some((m) => m.body === s.text))) msgs.push({ at: s.at, local: local(s.at), from: 'guest', text: s.text });
   for (const inc of e.incidents) for (const m of inc.guestMessages) if (m.reservationId === rid && m.status === 'sent_auto') msgs.push({ at: m.sentAt || m.at, local: local(m.sentAt || m.at), from: 'arbio', text: m.text, via: m.via || 'arbio' });
   for (const m of msgs) m.ts = new Date(m.at).getTime();
+  const startTs = e.chatStart?.[rid] ? new Date(e.chatStart[rid]).getTime() : 0;
+  for (let i = msgs.length - 1; i >= 0; i--) if (msgs[i].ts < startTs) msgs.splice(i, 1);
   msgs.sort((a, b) => a.ts - b.ts || (a.from === 'guest' ? -1 : 1));
   const seen = new Set();
   const conversation = msgs.filter((m) => { const k = `${m.from}|${m.text}`; if (seen.has(k)) return false; seen.add(k); return true; });
@@ -155,13 +157,19 @@ function guestState(rid) {
 
 function demoGuests() {
   const ids = [...new Set(world.raw.situations.flatMap((s) => s.refs.reservationResourceIds))];
-  return ids.map((rid) => { const g = guestOf(rid); const s = world.raw.situations.find((x) => x.refs.reservationResourceIds.includes(rid)); return { ...g, lastName: world.reservationById.get(rid).guest.lastName, situation: s?.id, situationTitle: s?.title }; });
+  return ids.map((rid) => { const g = guestOf(rid); const s = world.raw.situations.find((x) => x.refs.reservationResourceIds.includes(rid)); // The guest's first real message in the data becomes the demo question for their chip.
+    // Prefer a message that asks or reports something (a question, or the longest one), not a plain "thanks".
+    const mine = (world.conversationByRsv.get(rid)?.messages || []).filter((m) => senderKind(m) === 'guest' && m.body?.trim());
+    const first = mine.find((m) => m.body.includes('?') && m.body.length > 25) || [...mine].sort((a, b) => b.body.length - a.body.length)[0];
+    return { ...g, lastName: world.reservationById.get(rid).guest.lastName, situation: s?.id, situationTitle: s?.title, question: first?.body.trim().slice(0, 400) || null }; });
 }
 
 // ---------------------------------------------------------------- sessions (demo only, no security)
 const sessions = new Map();
 const cookieOf = (req) => Object.fromEntries((req.headers.cookie || '').split(';').map((c) => c.trim().split('=')).filter((x) => x[0]));
-const sessionOf = (req) => sessions.get(cookieOf(req).sid) || null;
+// Guest and team each have their own cookie, so /guest and /team can be open side by side in one browser.
+const sideOf = (req, url) => ((req.headers['x-as'] || url.searchParams.get('as')) === 'guest' ? 'guest' : 'agent');
+const sessionOf = (req, url) => sessions.get(cookieOf(req)[`sid_${sideOf(req, url)}`]) || null;
 
 // ---------------------------------------------------------------- http
 const send = (res, code, body, headers = {}) => { res.writeHead(code, { 'content-type': 'application/json; charset=utf-8', ...headers }); res.end(JSON.stringify(body)); };
@@ -178,7 +186,7 @@ const server = createServer(async (req, res) => {
       res.writeHead(200, { 'content-type': MIME['.html'] });
       return res.end(readFileSync(join(UI, 'index.html')));
     }
-    const sess = sessionOf(req);
+    const sess = sessionOf(req, url);
     const body = req.method === 'POST' ? await readBody(req) : {};
 
     // ---- auth
@@ -192,12 +200,14 @@ const server = createServer(async (req, res) => {
         const r = world.raw.reservations.find((x) => (String(x.channelReservationId) === booking || String(x.externalId) === booking) && x.guest.lastName.toLowerCase() === last);
         if (!r) return send(res, 401, { error: "We couldn't find that booking. Check the booking number and last name." });
         user = { role: 'guest', reservationId: r.resourceId, name: r.guest.fullName };
+        // A demo chip starts a fresh chat: earlier app messages for this booking are hidden from the chat and from its context.
+        if (body.fresh) { app.engine.chatStart ||= {}; app.engine.chatStart[r.resourceId] = new Date(Math.max(clockNow() > app.engine.now ? new Date(clockNow()).getTime() : new Date(app.engine.now).getTime() + 1)).toISOString(); }
       }
       const sid = randomUUID();
       sessions.set(sid, user);
-      return send(res, 200, user, { 'set-cookie': `sid=${sid}; Path=/; HttpOnly; SameSite=Lax` });
+      return send(res, 200, user, { 'set-cookie': `sid_${user.role}=${sid}; Path=/; HttpOnly; SameSite=Lax` });
     }
-    if (p === '/api/logout') { sessions.delete(cookieOf(req).sid); return send(res, 200, { ok: true }, { 'set-cookie': 'sid=; Path=/; Max-Age=0' }); }
+    if (p === '/api/logout') { const k = `sid_${sideOf(req, url)}`; sessions.delete(cookieOf(req)[k]); return send(res, 200, { ok: true }, { 'set-cookie': `${k}=; Path=/; Max-Age=0` }); }
     if (p === '/api/me') return send(res, 200, sess || { role: null });
     if (p === '/api/stream') {
       res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache', connection: 'keep-alive' });

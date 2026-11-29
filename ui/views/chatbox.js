@@ -23,7 +23,7 @@ export function renderConversation(root, st, { sending = false, showVia = true }
   log.innerHTML = st.conversation.map((m, i) => `<div class="bubble ${m.from}${i >= prev ? ' new' : ''}">${esc(m.text)}<div class="meta">${esc(m.local?.slice(5) || '')}${showVia && m.from === 'arbio' && m.via && !['automation', 'auto_reply', 'staff', 'arbio'].includes(m.via) ? ` · ${esc(String(m.via).replace('learned:', 'learned answer '))}` : ''}</div></div>`).join('') + (sending ? '<div class="typing"><span></span><span></span><span></span></div>' : '');
   if (atBottom || sending) log.scrollTop = log.scrollHeight;
   $('#ch-text', root).placeholder = LANG_HINT[st.guest?.language] || LANG_HINT.en;
-  $('#ch-now', root).textContent = st.now ? `as of ${st.now.slice(5)}` : '';
+  $('#ch-now', root).textContent = '';
   $('#ch-req', root).innerHTML = st.requests.length
     ? st.requests.map((r) => `<div class="req"><div class="ic ${r.done ? 'done' : ''}"><i class="ti ${r.done ? 'ti-check' : 'ti-loader-2'}"></i></div><div><div style="font-weight:500">${esc(r.label)}</div><div class="muted" style="font-size:12.5px">${esc(r.stage)}${r.nextUpdate && !r.done ? ` · next update by ${esc(r.nextUpdate)}` : ''}</div></div></div>`).join('')
     : '<div class="muted" style="font-size:13px">No open requests. Ask anything about your stay.</div>';

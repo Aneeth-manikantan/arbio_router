@@ -564,6 +564,7 @@ export function recentChat(engine, reservationId, at, n = 6) {
   const out = [];
   for (const s of engine.signals) if (s.kind === 'guest_message' && s.reservationId === reservationId && s.fromApp) out.push({ ts: new Date(s.at).getTime(), from: 'guest', text: s.text });
   for (const inc of engine.incidents) for (const m of inc.guestMessages) if (m.reservationId === reservationId && m.status === 'sent_auto') out.push({ ts: new Date(m.sentAt || m.at).getTime(), from: 'Arbio', text: m.text });
-  return out.filter((m) => m.ts <= atTs).sort((a, b) => a.ts - b.ts).slice(-n)
+  const startTs = engine.chatStart?.[reservationId] ? new Date(engine.chatStart[reservationId]).getTime() : 0;
+  return out.filter((m) => m.ts <= atTs && m.ts >= startTs).sort((a, b) => a.ts - b.ts).slice(-n)
     .map((m) => ({ at: local(new Date(m.ts).toISOString()), from: m.from, text: m.text.slice(0, 300) }));
 }

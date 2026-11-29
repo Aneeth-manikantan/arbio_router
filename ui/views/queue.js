@@ -3,6 +3,7 @@ import { api, esc, $, $$, toast, prioDot, caseIcon } from '../lib.js';
 import { store, route, go } from '../app.js';
 
 const drafts = {};
+const filt = { priority: '', caseType: '' }; // queue filters: urgency and kind of case
 
 function card(t, s) {
   const inc = s.incidents.find((i) => i.id === t.incidentId);
@@ -37,17 +38,38 @@ export function renderQueue(el) {
   const s = store.state;
   const { arg } = route();
   const team = arg && s.nodes[arg] ? arg : store.team;
-  if ($('.qform :focus', el)) return; // don't re-render under the user's cursor
-  const tickets = s.tickets.filter((t) => t.status === 'needs_human' && (team === 'all' || t.team === team));
+  // Live updates must not re-render under the user's cursor: not while typing in a card, not while a filter is open.
+  if ($('.qform :focus', el) || $('#q-prio:focus, #q-kind:focus', el)) return;
+  const all = s.tickets.filter((t) => t.status === 'needs_human' && (team === 'all' || t.team === team));
+  const incOf = (t) => s.incidents.find((i) => i.id === t.incidentId);
+  // Filter options come from what is in the queue now, with counts.
   const order = { urgent: 0, high: 1, medium: 2, low: 3 };
+  const count = (f) => all.reduce((m, t) => { const k = f(t); if (k) m[k] = (m[k] || 0) + 1; return m; }, {});
+  const prios = count((t) => t.priority);
+  const kinds = count((t) => incOf(t)?.label);
+  if (filt.priority && !prios[filt.priority]) filt.priority = '';
+  if (filt.caseType && !kinds[filt.caseType]) filt.caseType = '';
+  const tickets = all.filter((t) => (!filt.priority || t.priority === filt.priority) && (!filt.caseType || incOf(t)?.label === filt.caseType));
+  const filters = all.length ? `<div style="display:flex;gap:8px;align-items:center;margin-bottom:14px;flex-wrap:wrap">
+      <i class="ti ti-filter faint"></i>
+      <select class="select" id="q-prio" style="width:auto;height:32px;font-size:13px"><option value="">All urgencies</option>${Object.keys(prios).sort((a, b) => order[a] - order[b]).map((p) => `<option value="${p}" ${filt.priority === p ? 'selected' : ''}>${p[0].toUpperCase() + p.slice(1)} (${prios[p]})</option>`).join('')}</select>
+      <select class="select" id="q-kind" style="width:auto;height:32px;font-size:13px"><option value="">All kinds of case</option>${Object.keys(kinds).sort().map((k) => `<option value="${esc(k)}" ${filt.caseType === k ? 'selected' : ''}>${esc(k)} (${kinds[k]})</option>`).join('')}</select>
+      ${filt.priority || filt.caseType ? '<button class="btn ghost sm" id="q-clear">Clear</button>' : ''}
+      <span class="faint" style="font-size:12.5px">${tickets.length} of ${all.length}</span></div>` : '';
   tickets.sort((a, b) => order[a.priority] - order[b.priority]);
   el.innerHTML = `
     <div style="display:flex;align-items:center;gap:12px;margin-bottom:14px">
-      <h1>Needs a person</h1><span class="chip human">${tickets.length}</span>
+      <h1>Needs a person</h1><span class="chip human">${all.length}</span>
       <span class="muted" style="font-size:13px">${team === 'all' ? 'All teams' : esc(s.teams[team])} · everything else is handled by the network</span>
       ${arg ? '<a class="btn ghost sm" href="#/queue" style="margin-left:auto">Show all</a>' : ''}
     </div>
-    ${tickets.length ? `<div class="queue">${tickets.map((t) => card(t, s)).join('')}</div>` : `<div class="card empty"><i class="ti ti-circle-check"></i><h2>Nothing needs a person right now</h2><p>The network is handling everything${team !== 'all' ? ' for this team' : ''}.</p></div>`}`;
+    ${filters}
+    ${tickets.length ? `<div class="queue">${tickets.map((t) => card(t, s)).join('')}</div>` : `<div class="card empty"><i class="ti ti-circle-check"></i><h2>${all.length ? 'Nothing matches these filters' : 'Nothing needs a person right now'}</h2><p>${all.length ? 'Change or clear the filters.' : `The network is handling everything${team !== 'all' ? ' for this team' : ''}.`}</p></div>`}`;
+  if ($('#q-prio', el)) {
+    $('#q-prio', el).onchange = (e) => { filt.priority = e.target.value; e.target.blur(); renderQueue(el); };
+    $('#q-kind', el).onchange = (e) => { filt.caseType = e.target.value; e.target.blur(); renderQueue(el); };
+    if ($('#q-clear', el)) $('#q-clear', el).onclick = () => { filt.priority = ''; filt.caseType = ''; renderQueue(el); };
+  }
 
   for (const c of $$('.qcard', el)) {
     const id = c.dataset.id;

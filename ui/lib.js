@@ -2,8 +2,12 @@ export const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&a
 export const $ = (sel, root = document) => root.querySelector(sel);
 export const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
 
+// Which side this tab is: /guest → guest, /team → Arbio team. Each side has its own session.
+export const SIDE = location.pathname.startsWith('/guest') ? 'guest' : location.pathname.startsWith('/team') ? 'agent' : null;
+
 export async function api(path, body) {
-  const res = await fetch(`/api/${path}`, body !== undefined ? { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) } : {});
+  const headers = { 'x-as': SIDE || (body?.role === 'guest' ? 'guest' : 'agent') };
+  const res = await fetch(`/api/${path}`, body !== undefined ? { method: 'POST', headers: { ...headers, 'content-type': 'application/json' }, body: JSON.stringify(body) } : { headers });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw Object.assign(new Error(data.error || res.statusText), { status: res.status });
   return data;

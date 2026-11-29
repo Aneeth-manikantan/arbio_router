@@ -24,6 +24,9 @@ export async function renderGuest(root, { refreshOnly = false } = {}) {
       send: async (text) => { busy = true; try { return await api('chat', { text }); } finally { busy = false; } },
       onState: (s) => renderConversation(root, s, { showVia: false }),
     });
+    // Demo chip: send the guest's question as soon as the chat is open.
+    const q = sessionStorage.getItem('demoQuestion');
+    if (q) { sessionStorage.removeItem('demoQuestion'); setTimeout(() => { $('#ch-text', root).value = q; $('#ch-form', root).requestSubmit(); }, 300); }
   }
   renderConversation(root, st, { showVia: false });
 }
