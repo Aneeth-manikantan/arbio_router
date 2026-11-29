@@ -3,6 +3,7 @@
 import { factsFor } from './facts.mjs';
 import { SUPPORT_ANSWER } from './prompts.mjs';
 import { structured, llmAvailable } from './llm.mjs';
+import { partners, webSearch } from './partners.mjs';
 
 const lc = (s) => (s || '').toLowerCase();
 
@@ -12,7 +13,11 @@ export function gatherSources(world, facts, unitId, at) {
   if (!u) return [];
   const src = [];
   const push = (id, kind, text, date) => text && src.push({ id, kind, text: String(text).replace(/\s+/g, ' ').trim(), date });
-  push('unit.wifi', 'unit', u.wifi && `Wifi network "${u.wifi.ssid}", password "${u.wifi.password}". Router: ${u.wifi.routerLocation}. ${u.wifi.instructions || ''}`);
+  // Where the flat is (neighbourhood + address), so questions about the area can be searched precisely.
+  const prop = world.layerById.get(u.propertyId)?.profile;
+  const addr = prop?.address && Object.values(prop.address).filter((v) => typeof v === 'string' && v).join(', ');
+  push('location', 'location', prop && `${prop.name}: ${prop.headline || ''}. City: ${u.cityName}.${addr ? ` Address: ${addr}.` : ''}`);
+    push('unit.wifi', 'unit', u.wifi && `Wifi network "${u.wifi.ssid}", password "${u.wifi.password}". Router: ${u.wifi.routerLocation}. ${u.wifi.instructions || ''}`);
   push('unit.heating', 'unit', `Heating: ${u.technical.heating}. Hot water: ${u.technical.boiler || '—'}. Fuses: ${u.technical.electrical || '—'}`);
   for (const a of u.amenities) push(`amenity.${a.name}`, 'unit', `${a.name}: ${a.status}${a.isOnDemand ? ' (on request)' : ''}${a.location ? `, ${a.location}` : ''}${a.statusNote ? ` — ${a.statusNote}` : ''}${a.instructions?.length ? ` — ${a.instructions.join(' ')}` : ''}`);
   for (const other of world.unitsByBuilding.get(u.buildingId) || []) {
@@ -219,12 +224,26 @@ export async function answerQuestion(world, facts, { unitId, question, guest = {
   if (useLlm) {
     try {
       const r = await structured({ system: SUPPORT_ANSWER.system, schema: SUPPORT_ANSWER.schema, user: SUPPORT_ANSWER.user({ question, thread, guest: { firstName: guest.firstName || 'there', language: guest.language || 'en' }, sources }) });
-      if (r.data.canAnswer) return { ...r.data, answer: scrubInternalDates(r.data.answer, sources, guest.language), needsWork, via: 'llm', ms: r.ms };
-      var llmMissing = r.data.missing; // second chance: deterministic playbooks below
+      // A question about the outside world (webQuery set) goes to the web even if the flat's data has a vague answer.
+      if (r.data.canAnswer && !(r.data.webQuery?.trim() && partners.tavily())) return { ...r.data, answer: scrubInternalDates(r.data.answer, sources, guest.language), needsWork, via: 'llm', ms: r.ms };
+      if (process.env.DEBUG_SUPPORT) console.log("support:", JSON.stringify(r.data));
+      var llmMissing = r.data.missing; // second chance: web search, then deterministic playbooks below
+      // Tavily: our data has nothing, but the question is about the outside world → search the web and answer from that.
+      if (r.data.webQuery?.trim() && partners.tavily()) {
+        const web = await webSearch(r.data.webQuery.trim());
+        const webSources = web.results.map((x, i) => ({ id: `web.${i + 1}`, kind: 'web', text: `${x.title} — ${x.content} (${x.url})` }));
+        if (web.answer) webSources.unshift({ id: 'web.summary', kind: 'web', text: web.answer });
+        if (webSources.length) {
+          const r2 = await structured({ system: SUPPORT_ANSWER.system, schema: SUPPORT_ANSWER.schema, user: SUPPORT_ANSWER.user({ question, thread, guest: { firstName: guest.firstName || 'there', language: guest.language || 'en' }, sources: [...sources, ...webSources] }) });
+          if (process.env.DEBUG_SUPPORT) console.log("web:", JSON.stringify(webSources).slice(0, 900), "\nsupport2:", JSON.stringify(r2.data));
+          const used = web.results.filter((x, i) => r2.data.sourceIds.includes(`web.${i + 1}`)).map((x) => x.url);
+          if (r2.data.canAnswer) return { ...r2.data, answer: scrubInternalDates(r2.data.answer, sources, guest.language), needsWork, via: 'web', webQuery: r.data.webQuery.trim(), webUrls: used.length ? used : web.results.slice(0, 2).map((x) => x.url), ms: r.ms + r2.ms + web.ms };
+        }
+      }
 
     } catch (e) {
       // fall through to playbooks, keep the error for the log
-      var llmError = e.message;
+      var llmError = e.message; if (process.env.DEBUG_SUPPORT) console.log("support error:", e.message);
     }
   }
   // Combine every playbook that matches (guests often ask several things in one message).

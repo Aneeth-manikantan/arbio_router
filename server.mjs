@@ -17,6 +17,8 @@ const { Network, loadNetworkConfig } = await import('./core/network.mjs');
 const { ingestSmart } = await import('./core/understand.mjs');
 const { buildFacts } = await import('./core/facts.mjs');
 const { llmAvailable, llmConfig } = await import('./core/llm.mjs');
+const { readPhoto, withPhoto } = await import('./core/photos.mjs');
+const { partners, speak, transcribe, guessLanguage } = await import('./core/partners.mjs');
 
 const here = dirname(fileURLToPath(import.meta.url));
 const UI = join(here, 'ui');
@@ -114,7 +116,7 @@ function caseDetail(id) {
   const e = app.engine;
   const inc = e.incidents.find((i) => i.id === id);
   if (!inc) return null;
-  const signals = inc.signalIds.map((sid) => e.signals.find((s) => s.id === sid)).filter(Boolean).map((s) => ({ id: s.id, at: s.at, local: local(s.at), kind: s.kind, by: s.by, text: s.text, classified: s.classified ? { caseType: s.classified.caseType, by: s.classified.by, cues: Object.keys(s.classified.cues || {}).filter((k) => s.classified.cues[k] === true) } : null }));
+  const signals = inc.signalIds.map((sid) => e.signals.find((s) => s.id === sid)).filter(Boolean).map((s) => ({ id: s.id, at: s.at, local: local(s.at), kind: s.kind, by: s.by, text: s.shownText ?? s.text, photo: s.photo ? { dataUrl: s.photo.dataUrl, reading: s.photo.reading, note: s.photo.note } : null, classified: s.classified ? { caseType: s.classified.caseType, by: s.classified.by, cues: Object.keys(s.classified.cues || {}).filter((k) => s.classified.cues[k] === true) } : null }));
   return {
     ...incidentSummary(inc),
     cues: Object.keys(inc.cues).filter((k) => inc.cues[k] === true),
@@ -137,7 +139,7 @@ function guestState(rid) {
   const msgs = [];
   const nowTs = new Date(e.now).getTime();
   // Only messages sent in this app — the dataset's historical conversations are not shown.
-  for (const s of e.signals.filter((s) => s.kind === 'guest_message' && s.reservationId === rid && s.fromApp)) msgs.push({ at: s.at, local: local(s.at), from: 'guest', text: s.text });
+  for (const s of e.signals.filter((s) => s.kind === 'guest_message' && s.reservationId === rid && s.fromApp)) msgs.push({ at: s.at, local: local(s.at), from: 'guest', text: s.shownText ?? s.text, photo: s.photo?.dataUrl || null });
   for (const s of e.signals.filter((s) => s.kind === 'guest_message' && s.reservationId === rid && !s.fromApp && !(conv?.messages || []).some((m) => m.body === s.text))) msgs.push({ at: s.at, local: local(s.at), from: 'guest', text: s.text });
   for (const inc of e.incidents) for (const m of inc.guestMessages) if (m.reservationId === rid && m.status === 'sent_auto') msgs.push({ at: m.sentAt || m.at, local: local(m.sentAt || m.at), from: 'arbio', text: m.text, via: m.via || 'arbio' });
   for (const m of msgs) m.ts = new Date(m.at).getTime();
@@ -145,7 +147,7 @@ function guestState(rid) {
   for (let i = msgs.length - 1; i >= 0; i--) if (msgs[i].ts < startTs) msgs.splice(i, 1);
   msgs.sort((a, b) => a.ts - b.ts || (a.from === 'guest' ? -1 : 1));
   const seen = new Set();
-  const conversation = msgs.filter((m) => { const k = `${m.from}|${m.text}`; if (seen.has(k)) return false; seen.add(k); return true; });
+  const conversation = msgs.filter((m) => { const k = `${m.from}|${m.text}|${m.photo ? m.at : ""}`; if (seen.has(k)) return false; seen.add(k); return true; });
   const requests = e.incidents.filter((i) => !i.mergedInto && i.reservationIds.includes(rid) && !i.proactive).map((i) => {
     const open = e.ticketsOf(i).filter((t) => ['open', 'waiting_external', 'needs_human', 'blocked'].includes(t.status)).sort((a, b) => (a.dueAt < b.dueAt ? -1 : 1));
     const upcoming = open.find((t) => t.dueAt > e.now);
@@ -173,7 +175,14 @@ const sessionOf = (req, url) => sessions.get(cookieOf(req)[`sid_${sideOf(req, ur
 
 // ---------------------------------------------------------------- http
 const send = (res, code, body, headers = {}) => { res.writeHead(code, { 'content-type': 'application/json; charset=utf-8', ...headers }); res.end(JSON.stringify(body)); };
-const readBody = (req) => new Promise((resolve) => { let d = ''; req.on('data', (c) => (d += c)); req.on('end', () => { try { resolve(d ? JSON.parse(d) : {}); } catch { resolve({}); } }); });
+const MAX_BODY = 12 * 1024 * 1024; // photos and voice notes; anything bigger is refused
+const readRaw = (req) => new Promise((resolve, reject) => {
+  const chunks = []; let n = 0;
+  req.on('data', (c) => { n += c.length; if (n > MAX_BODY) { reject(Object.assign(new Error('Upload too large'), { status: 413 })); req.destroy(); } else chunks.push(c); });
+  req.on('end', () => resolve(Buffer.concat(chunks)));
+  req.on('error', reject);
+});
+const readBody = async (req) => { const b = await readRaw(req); try { return b.length ? JSON.parse(b.toString('utf8')) : {}; } catch { return {}; } };
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon' };
 
 const server = createServer(async (req, res) => {
@@ -187,7 +196,25 @@ const server = createServer(async (req, res) => {
       return res.end(readFileSync(join(UI, 'index.html')));
     }
     const sess = sessionOf(req, url);
+    // ---- voice (Gradium): a recorded voice note (WAV) → text. Raw audio body, so it is read before the JSON body.
+    if (p === '/api/voice/stt' && req.method === 'POST') {
+      if (!sess) return send(res, 401, { error: 'Not signed in' });
+      if (!partners.gradium()) return send(res, 503, { error: 'Voice is not configured' });
+      const wav = await readRaw(req);
+      const text = await transcribe(wav, url.searchParams.get('lang') || 'any');
+      return send(res, 200, { text });
+    }
     const body = req.method === 'POST' ? await readBody(req) : {};
+    // ---- voice (Gradium): text → speech, in the language the text is written in.
+    if (p === '/api/voice/tts' && req.method === 'POST') {
+      if (!sess) return send(res, 401, { error: 'Not signed in' });
+      if (!partners.gradium()) return send(res, 503, { error: 'Voice is not configured' });
+      if (!String(body.text || '').trim()) return send(res, 400, { error: 'No text' });
+      const wav = await speak(String(body.text), guessLanguage(body.text));
+      res.writeHead(200, { 'content-type': 'audio/wav', 'cache-control': 'no-store' });
+      return res.end(wav);
+    }
+    if (p === '/api/features') return send(res, 200, { photos: partners.gemini(), voice: partners.gradium(), webSearch: partners.tavily() });
 
     // ---- auth
     if (p === '/api/demo-guests') return send(res, 200, demoGuests());
@@ -221,7 +248,7 @@ const server = createServer(async (req, res) => {
     // ---- guest
     if (sess.role === 'guest') {
       if (p === '/api/guest') return send(res, 200, guestState(sess.reservationId));
-      if (p === '/api/chat' && req.method === 'POST') return send(res, 200, await chat(sess.reservationId, body.text));
+      if (p === '/api/chat' && req.method === 'POST') return send(res, 200, await chat(sess.reservationId, body.text, body.image));
       return send(res, 403, { error: 'Not available for guests' });
     }
 
@@ -231,7 +258,7 @@ const server = createServer(async (req, res) => {
     if (p.startsWith('/api/case/')) { const d = caseDetail(p.split('/').pop()); return d ? send(res, 200, d) : send(res, 404, { error: 'Unknown case' }); }
     if (p === '/api/bookings') return send(res, 200, demoGuests());
     if (p.startsWith('/api/guest/')) return send(res, 200, guestState(p.split('/').pop()));
-    if (p === '/api/chat' && req.method === 'POST') return send(res, 200, await chat(body.reservationId, body.text));
+    if (p === '/api/chat' && req.method === 'POST') return send(res, 200, await chat(body.reservationId, body.text, body.image));
     if (p === '/api/reset' && req.method === 'POST') { await run(boot); return send(res, 200, { ok: true }); }
     if (p.match(/^\/api\/tickets\/[^/]+\/resolve$/) && req.method === 'POST') {
       const id = p.split('/')[3];
@@ -250,22 +277,28 @@ const server = createServer(async (req, res) => {
     }
     return send(res, 404, { error: 'Not found' });
   } catch (e) {
-    console.error(e);
-    return send(res, 500, { error: e.message });
+    if (!e.status) console.error(e);
+    return send(res, e.status || 500, { error: e.status ? e.message : 'Something went wrong on the server' });
   }
 });
 
 /** A guest message from the app (guest login or agent "chat as guest"). Runs through the same pipeline. */
-async function chat(reservationId, text) {
-  if (!text?.trim()) return { error: 'Write a message first' };
+async function chat(reservationId, text, image) {
+  text = String(text || '').trim();
+  if (!text && !image) return { error: 'Write a message first' };
   if (!world.reservationById.get(reservationId)) return { error: 'Unknown booking' };
   const before = guestState(reservationId).conversation.length;
   await run(async () => {
     const e = app.engine;
     const at = clockNow() > e.now ? clockNow() : new Date(new Date(e.now).getTime() + 1000).toISOString();
     e.now = at;
-    const r = await ingestSmart(e, { at, kind: 'guest_message', by: 'guest', text: text.trim(), refs: { reservationResourceId: reservationId } });
+    // Gemini reads a photo first; what it sees becomes part of the message the network routes on.
+    const photo = image ? await readPhoto(image) : null;
+    const full = withPhoto(text, photo?.reading) || text || '[The guest sent a photo]';
+    const r = await ingestSmart(e, { at, kind: 'guest_message', by: 'guest', text: full, refs: { reservationResourceId: reservationId } });
     r.main.signal.fromApp = true;
+    r.main.signal.shownText = text;
+    if (image) r.main.signal.photo = { dataUrl: image, reading: photo.reading, note: photo.note };
     await app.network.process();
   });
   broadcast();

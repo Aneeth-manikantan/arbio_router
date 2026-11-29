@@ -42,7 +42,9 @@ export const role = {
         c.incident.guestMessages.push({ key: 'support_answer', text: a.answer, at: c.now, status: 'sent_auto', reservationId: r?.resourceId, via: a.via, sources: a.sourceIds });
         c.incident.guestInformed = true;
         const extra = a.outdatedSources?.length ? `Flagged outdated source(s): ${a.outdatedSources.join(', ')}` : null;
-        const summary = `Answered (${a.via}, sources: ${a.sourceIds.join(', ') || '—'}): "${a.answer.slice(0, 110)}…"`;
+        const summary = a.via === 'web'
+          ? `Answered from a web search (Tavily: "${a.webQuery}"): "${a.answer.slice(0, 110)}…" Sources: ${a.webUrls.join(' · ')}`
+          : `Answered (${a.via}, sources: ${a.sourceIds.join(', ') || '—'}): "${a.answer.slice(0, 110)}…"`;
         if (a.needsWork?.length) return handoff([{ node: 'pm', key: 'buy_item', title: `Buy/borrow ${a.needsWork.join(', ')} for arrival` }], summary, extra);
         return done(summary, extra);
       }

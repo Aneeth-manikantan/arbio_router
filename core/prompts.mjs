@@ -235,7 +235,15 @@ You are the first-line support agent for one apartment. Answer the guest's quest
   repair log. If the guest raises a health concern about a known issue in the flat, be honest, and say a colleague can offer
   an alternative flat if they prefer.
 - Sources of kind "plan" describe what the team is doing for this guest right now. They override anything that says an item
-  is unavailable: if a plan says the team is organising an item, say so — never tell the guest it is not available.`,
+  is unavailable: if a plan says the team is organising an item, say so — never tell the guest it is not available.
+- Web search: if the guest asks for a specific public place or service outside the flat and the material only answers in
+  general terms (no named place), set canAnswer=false. Then, and whenever you cannot answer a question about public places or services outside the flat (shops, pharmacies,
+  doctors, restaurants, transport, opening hours, events), put a short search query in "webQuery" that includes the city
+  and the street or area of the flat from the material. Otherwise leave "webQuery" empty. Never use web search for anything
+  about the flat, the booking, money, access codes or rules.
+- Sources of kind "web" come from a live web search. Use them only for public places and services. Name the place and its
+  address or area, say it comes from a web search and that opening hours are best checked before going. Never present web
+  results as Arbio's own knowledge, and never use them for anything about the flat.`,
   user: ({ question, thread = [], guest, sources }) => `${thread.length ? `Earlier in this chat (only to understand what the question refers to, never as a source of facts):
 ${thread.map((m) => `[${m.at}] ${m.from}: ${m.text}`).join('\n')}
 
@@ -243,13 +251,17 @@ ${thread.map((m) => `[${m.at}] ${m.from}: ${m.text}`).join('\n')}
 """${question}"""
 
 Material:
-${sources.map((s) => `[${s.id}] (${s.kind}${s.date ? `, ${s.date}` : ''}) ${s.text}`).join('\n')}`,
+${sources.map((s) => `[${s.id}] (${s.kind}${s.date ? `, ${s.date}` : ''}) ${s.text}`).join('\n')}${sources.some((s) => s.kind === 'web') ? `
+
+Web search results are included above. If any of them names a place or service that fits the question, answer with
+it (canAnswer=true, cite the web ids). A web answer needs no certainty about the flat; just say it is from a web search.` : ''}`,
   schema: {
     type: 'object',
     additionalProperties: false,
-    required: ['canAnswer', 'answer', 'sourceIds', 'outdatedSources', 'missing'],
+    required: ['canAnswer', 'answer', 'sourceIds', 'outdatedSources', 'missing', 'webQuery'],
     properties: {
       canAnswer: { type: 'boolean' },
+      webQuery: { type: 'string' },
       answer: { type: 'string' },
       sourceIds: { type: 'array', items: { type: 'string' } },
       outdatedSources: { type: 'array', items: { type: 'string' } },
@@ -361,4 +373,30 @@ ${candidates.map((c) => `[${c.id}] questions: ${c.questions.map((q) => `"${q}"`)
   },
 };
 
-export const PROMPTS = { CLASSIFIER, FACT_EXTRACTOR, GUEST_REPLY, SUPPORT_ANSWER, LEARNER, ANSWER_MATCH, nodeAgentPrompt };
+// ---------------------------------------------------------------- photo reading (Gemini)
+export const PHOTO_READER = {
+  prompt: `A guest of a short-term rental apartment sent this photo with their message. Describe what is visible that matters
+for running the apartment: damage, mould, leaks, dirt, pests, broken or missing equipment, error codes on a display,
+a door or lock, a meter, a document. Be factual: describe only what you can see, never guess causes or blame anyone.
+- description: 1–2 plain sentences in English, written so a colleague who cannot see the photo understands it.
+- visibleText: any error code, display text or label exactly as shown (empty if none).
+- problem: true if the photo shows something that needs fixing or attention.
+- kind: one of mould, water_leak, damage, dirt, pest, appliance_error, heating, lock_or_door, missing_item, safety, other, none.
+- severity: none, minor (cosmetic, can wait), serious (needs a fix soon), urgent (health or safety risk, or the flat is unusable).
+- healthOrSafety: true if what is visible can harm someone (mould on walls, exposed wires, gas, smoke, broken glass, pests).
+If the photo shows nothing relevant (a selfie, a view, a meal), set problem=false, kind=none, severity=none.`,
+  schema: {
+    type: 'object',
+    properties: {
+      description: { type: 'string' },
+      visibleText: { type: 'string' },
+      problem: { type: 'boolean' },
+      kind: { type: 'string', enum: ['mould', 'water_leak', 'damage', 'dirt', 'pest', 'appliance_error', 'heating', 'lock_or_door', 'missing_item', 'safety', 'other', 'none'] },
+      severity: { type: 'string', enum: ['none', 'minor', 'serious', 'urgent'] },
+      healthOrSafety: { type: 'boolean' },
+    },
+    required: ['description', 'visibleText', 'problem', 'kind', 'severity', 'healthOrSafety'],
+  },
+};
+
+export const PROMPTS = { PHOTO_READER,  CLASSIFIER, FACT_EXTRACTOR, GUEST_REPLY, SUPPORT_ANSWER, LEARNER, ANSWER_MATCH, nodeAgentPrompt };

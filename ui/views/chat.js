@@ -20,7 +20,7 @@ export async function renderChat(el) {
     $('#ag-guest', el).value = selected;
     $('#ag-guest', el).onchange = (e) => { selected = e.target.value; load(el); };
     bindComposer(el, {
-      send: async (text) => { busy = true; try { return await api('chat', { reservationId: selected, text }); } finally { busy = false; } },
+      send: async (text, image) => { busy = true; try { return await api('chat', { reservationId: selected, text, image }); } finally { busy = false; } },
       onState: (s) => renderConversation(el, s),
     });
   }

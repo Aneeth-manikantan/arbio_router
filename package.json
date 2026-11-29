@@ -1,0 +1,19 @@
+{
+  "name": "arbio-router",
+  "version": "1.0.0",
+  "description": "From guest problem to fixed: a team-node network that routes and solves guest requests for Arbio (Big Berlin Hack).",
+  "private": true,
+  "type": "module",
+  "license": "UNLICENSED",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "start": "node server.mjs",
+    "start:offline": "node server.mjs --offline",
+    "check": "node scripts/check-world.mjs && node scripts/check-config.mjs",
+    "test": "node scripts/test-scenarios.mjs --live && node scripts/test-learning.mjs --live"
+  },
+  "dependencies": {},
+  "devDependencies": {}
+}

@@ -94,12 +94,22 @@ function steps(d) {
 }
 
 function conversation(d) {
-  const ins = d.signals.filter((s) => s.kind === 'guest_message').map((s) => ({ at: s.at, local: s.local, from: 'guest', text: s.text }));
+  const ins = d.signals.filter((s) => s.kind === 'guest_message').map((s) => ({ at: s.at, local: s.local, from: 'guest', text: s.text, photo: s.photo }));
   const outs = d.messages.filter((m) => m.status === 'sent_auto').map((m) => ({ at: m.sentAt || m.at, local: m.local, from: 'arbio', text: m.text, via: m.via }));
   const all = [...ins, ...outs].sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : a.from === 'guest' ? -1 : 1));
   if (!all.length) return '';
   return `<div class="section"><h3><i class="ti ti-messages"></i>Conversation</h3><div class="cd-chat">${all.map((m) => `
-    <div class="cd-b ${m.from}"><div class="cd-bm">${m.from === 'guest' ? esc(d.guests[0] || 'Guest') : `Arbio${m.via?.startsWith('learned') ? ' · learned answer' : m.via === 'llm' ? '' : ''}`} · ${time(m.local)}</div>${esc(m.text)}</div>`).join('')}</div></div>`;
+    <div class="cd-b ${m.from}"><div class="cd-bm">${m.from === 'guest' ? esc(d.guests[0] || 'Guest') : `Arbio${m.via?.startsWith('learned') ? ' · learned answer' : m.via === 'llm' ? '' : ''}`} · ${time(m.local)}</div>${esc(m.text)}${m.photo ? photoBlock(m.photo) : ''}</div>`).join('')}</div></div>`;
+}
+
+/** A guest photo and what Gemini saw in it (that reading is what the network routed on). */
+function photoBlock(p) {
+  const r = p.reading;
+  const sev = r ? { none: '', minor: 'minor', serious: 'serious', urgent: 'urgent' }[r.severity] : '';
+  return `<div class="cd-photo"><img src="${esc(p.dataUrl)}" alt="Photo from the guest" />
+    <div class="seen">${r ? `<b style="font-weight:500"><i class="ti ti-eye"></i> Gemini saw:</b> ${esc(r.description)}${r.visibleText ? `<div class="faint">Display: "${esc(r.visibleText)}"</div>` : ''}
+      <div style="margin-top:4px;display:flex;gap:6px;flex-wrap:wrap">${r.kind !== 'none' ? `<span class="chip">${esc(r.kind.replace(/_/g, ' '))}</span>` : ''}${sev ? `<span class="chip ${sev === 'urgent' ? 'human' : ''}">${sev}</span>` : ''}${r.healthOrSafety ? '<span class="chip human"><i class="ti ti-alert-triangle"></i>health or safety</span>' : ''}</div>`
+      : `<span class="faint">${esc(p.note || 'Photo not read')}</span>`}</div></div>`;
 }
 
 function teamWork(d) {

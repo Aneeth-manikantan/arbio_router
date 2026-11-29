@@ -320,3 +320,19 @@ h1 { font-size: 22px; } h2 { font-size: 16px; } h3 { font-size: 14px; }
 .cd-more summary::after { content: '\203A'; margin-left: auto; font-size: 16px; transition: transform .2s; }
 .cd-more details[open] summary::after { transform: rotate(90deg); }
 @media (max-width: 700px) { .cd-steps { grid-template-columns: repeat(2, minmax(0, 1fr)); row-gap: 14px; } .cd-step:nth-child(2)::after { display: none; } }
+
+/* ---- photo + voice in the chat ---- */
+.btn.icon { width: 44px; height: 44px; padding: 0; justify-content: center; flex: none; font-size: 18px; }
+.btn.icon.recording { background: var(--danger-bg); color: var(--danger); border-color: var(--danger); animation: pulse-rec 1.2s infinite; }
+@keyframes pulse-rec { 50% { box-shadow: 0 0 0 6px rgba(180, 35, 24, .12); } }
+.spin-i { display: inline-block; animation: spin 1s linear infinite; }
+.attach-preview { display: flex; align-items: center; gap: 10px; padding: 8px 12px; border-top: 1px solid var(--border); font-size: 12.5px; color: var(--text-2); }
+.attach-preview img { width: 44px; height: 44px; object-fit: cover; border-radius: 8px; }
+.attach-preview .btn { margin-left: auto; }
+.bubble-photo { display: block; max-width: 220px; max-height: 220px; border-radius: 10px; margin-bottom: 6px; object-fit: cover; }
+.bubble .speak { border: 0; background: none; color: var(--text-3); cursor: pointer; padding: 0 0 0 6px; font-size: 15px; vertical-align: -2px; }
+.bubble .speak:hover { color: var(--accent); }
+.bubble .speak.busy { opacity: .4; }
+.cd-photo { margin-top: 8px; display: flex; gap: 10px; align-items: flex-start; }
+.cd-photo img { width: 120px; height: 120px; object-fit: cover; border-radius: 10px; flex: none; }
+.cd-photo .seen { font-size: 12.5px; background: var(--surface-2); border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; }
