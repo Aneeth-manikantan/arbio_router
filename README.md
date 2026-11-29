@@ -69,8 +69,8 @@ The app starts empty, so the team view only shows what you do as a guest. A step
 
 ### What the team sees
 
-- **Console:** the team network with tasks moving between teams, live numbers (how much was solved automatically), and a feed of what happened and why.
-- **Cases:** each case in plain words — what the guest said, how it was understood, which teams did what, and why a person is needed if one is.
+- **Console:** the team network with tasks moving between teams, live numbers (how much was solved automatically, and an estimate of the team time saved), and a feed of what happened and why.
+- **Cases:** each case in plain words — what the guest said, how it was understood, which teams did what, and why a person is needed if one is. For the demo, tasks waiting on a technician, owner or building manager can be answered here on their behalf, so a case can go all the way to fixed.
 - **Human queue:** only the tasks that truly need a person, each with the reason and a brief. Filter by urgency or kind of problem. When you resolve one, tick "Do this automatically next time" and the network learns it.
 - **Learned:** the answers and steps the network learned from people. Anything involving money, owners, safety or public statements waits for a supervisor's approval.
 
@@ -83,13 +83,19 @@ The app starts empty, so the team view only shows what you do as a guest. A step
 | **Tavily** | When a guest asks about something outside the flat — *"Is there a pharmacy open on Saturday nearby?"* — and Arbio's data has no answer, the network searches the web and replies with real places nearby, instead of passing it to a person. It never uses the web for anything about the flat, money or access codes. |
 | **Google Gemini** | Guests can send a photo. Gemini describes what it sees (mould, a leak, an error code on a boiler) and how serious it is. That becomes part of the message, so a photo of mould makes the case urgent. The team sees the photo and what Gemini saw. |
 | **Gradium** | Guests can send a **voice message**: it's turned into text and handled like any message. Any reply can be **read aloud** in English, German, French, Spanish or Portuguese. |
-| **Aikido** | The repository is connected to Aikido for security scanning. Result: **1 medium issue, no high or critical issues, and no vulnerable packages** (the app has none). Details below. |
+| **Aikido** | The repository is connected to Aikido for security scanning. The first scan found **1 medium issue, no high or critical issues, and no vulnerable packages** (the app has none). We fixed the issue — details below. |
 
 ### Aikido security scan
 
 ![Aikido scan of arbio_router](docs/aikido-scan.webp)
 
-The one finding: our team pages build their content as HTML text, a pattern that can be risky. In our app, everything that comes from a guest, the data or the AI is cleaned first, so it is shown as text and can't run as code. We left the finding visible on purpose; the fix is to build those two pages a different way.
+**The finding:** our pages built their content by writing HTML text straight into the page, a pattern that can let harmful code slip in (cross-site scripting).
+
+**What we changed:**
+- No page writes raw HTML any more. Everything goes through one small helper that removes anything that could run code (scripts, embedded frames, inline event handlers, `javascript:` links) before it reaches the page — on top of the escaping we already did for every guest, data and AI value.
+- The server now sends strict security headers: the browser may only run our own script files, nothing inline; the app can't be embedded in other sites; and files outside the app folder can't be requested.
+
+The screenshot above is the scan before the fix; a rescan of `main` checks it.
 
 ---
 
@@ -118,13 +124,29 @@ We want to be clear about what this prototype is:
 
 **Simplified for the hackathon:**
 - **Sign-in is a demo.** No real accounts or passwords.
-- **Outside partners don't reply.** Technicians, owners and building managers aren't real, so tasks that wait for them stay on "waiting for a partner".
+- **Outside partners are played by the team.** Technicians, owners and building managers aren't real. On a task waiting for one, the team can type the partner's answer (or click **Fixed**); it enters the system as that partner's message, the case moves on, and the guest gets an update.
 - **The facts from Arbio's emails and notes were extracted once,** in the same format the AI produces, and saved. The app uses them, but doesn't re-read the emails each time it starts.
 - **Cases live in memory** and are cleared when the server restarts. What the network learned is saved to a file.
-- **Money amounts and limits are placeholders** (for example compensation percentages and the owner's limit). They would need to be confirmed with Arbio.
-- **Replies take 5–15 seconds**, because each message goes through the AI model several times.
+- **Money amounts, limits and the time-saved estimate are placeholders** (for example compensation percentages, the owner's limit, and 8 minutes of team time per automatic task). They would need to be confirmed with Arbio.
+- **Replies take 5–15 seconds**, because each message goes through the AI model several times. The guest sees an instant "Got it, looking into this now…" in their language while they wait.
 
 ---
+
+## APIs, frameworks and tools used
+
+| What | Used for | Where in the code |
+|---|---|---|
+| **Node.js 20** (built-in modules only: `http`, `fs`, `crypto`, `fetch`) | The whole server: web pages, JSON API, live updates, sessions | `server.mjs`, `core/` |
+| **No frameworks, no npm packages** | Plain JavaScript on the server and in the browser; no build step. `package.json` lists no dependencies | `package.json` |
+| **AWS Bedrock — Converse API**, model **Qwen3-235B** (`qwen.qwen3-235b-a22b-2507-v1:0`, eu-central-1) | Understanding messages, answering from the flat's data, writing guest replies, learning from people, matching reworded questions | `core/llm.mjs`, `core/prompts.mjs` |
+| **Tavily Search API** (`POST api.tavily.com/search`) | Web search for questions about places outside the flat | `core/partners.mjs` → `webSearch`, used in `core/support.mjs` |
+| **Google Gemini API** (`generateContent`, model `gemini-flash-latest`, JSON output) | Reading photos guests send | `core/partners.mjs` → `lookAtImage`, used in `core/photos.mjs` |
+| **Gradium API** (`POST /speech/asr` speech-to-text, `POST /speech/tts` text-to-speech, EU endpoint) | Voice messages and read-aloud | `core/partners.mjs` → `transcribe`, `speak` |
+| **Aikido** | Security scanning of the GitHub repository (code, dependencies, settings) | Connected to the repo; result in `docs/aikido-scan.webp` |
+| **Server-Sent Events** (built into browsers) | Pushing every change to the team view live | `server.mjs` → `/api/stream` |
+| **Web Audio API + MediaDevices** (built into browsers) | Recording voice messages as WAV in the browser | `ui/views/chatbox.js` |
+| **Tabler Icons** (webfont, jsDelivr CDN) and **Inter** font (Google Fonts) | Icons and typography in the UI | `ui/index.html` |
+| **Arbio data pack** ([arbio-bbh-2026](https://github.com/Namainchick/arbio-bbh-2026)) | 11 JSON files: flats, buildings, bookings, chats, repairs, emails, people, locks | Loaded by `core/world.mjs` (see [DATA_PROCESSING.md](DATA_PROCESSING.md)) |
 
 ## More documentation
 

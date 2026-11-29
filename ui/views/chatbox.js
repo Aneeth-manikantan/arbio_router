@@ -1,6 +1,9 @@
 // Shared chat + "your requests" panel, used by the guest app and the agent's guest-chat tab.
-import { esc, $, toast } from '../lib.js';
+import { esc, $, toast, render, append } from '../lib.js';
 
+// Shown at once while the network works, so the guest knows the message arrived (replaced by the real reply).
+const ACK = { en: 'Got it, looking into this now…', de: 'Danke, wir kümmern uns gerade darum…', it: 'Ricevuto, ce ne stiamo occupando…', fr: 'Bien reçu, nous regardons cela…', es: 'Recibido, lo estamos revisando…', pt: 'Recebido, estamos a tratar disso…' };
+let lang = 'en';
 const LANG_HINT = { en: 'Write a message…', de: 'Nachricht schreiben…', it: 'Scrivi un messaggio…', fr: 'Écrire un message…', es: 'Escribe un mensaje…' };
 
 export function chatLayout() {
@@ -26,14 +29,15 @@ export function renderConversation(root, st, { sending = false, showVia = true }
   const prev = key === lastKey ? lastCount : st.conversation.length;
   lastKey = key; lastCount = st.conversation.length;
   const atBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 80;
-  log.innerHTML = st.conversation.map((m, i) => `<div class="bubble ${m.from}${i >= prev ? ' new' : ''}">${m.photo ? `<img class="bubble-photo" src="${esc(m.photo)}" alt="Photo from the guest" />` : ''}${esc(m.text)}${m.from === 'arbio' ? `<button class="speak" data-say="${i}" title="Read aloud" aria-label="Read aloud"><i class="ti ti-volume"></i></button>` : ''}<div class="meta">${esc(m.local?.slice(5) || '')}${showVia && m.from === 'arbio' && m.via && !['automation', 'auto_reply', 'staff', 'arbio'].includes(m.via) ? ` · ${esc(String(m.via).replace('learned:', 'learned answer '))}` : ''}</div></div>`).join('') + (sending ? '<div class="typing"><span></span><span></span><span></span></div>' : '');
+  render(log, st.conversation.map((m, i) => `<div class="bubble ${m.from}${i >= prev ? ' new' : ''}">${m.photo ? `<img class="bubble-photo" src="${esc(m.photo)}" alt="Photo from the guest" />` : ''}${esc(m.text)}${m.from === 'arbio' ? `<button class="speak" data-say="${i}" title="Read aloud" aria-label="Read aloud"><i class="ti ti-volume"></i></button>` : ''}<div class="meta">${esc(m.local?.slice(5) || '')}${showVia && m.from === 'arbio' && m.via && !['automation', 'auto_reply', 'staff', 'arbio'].includes(m.via) ? ` · ${esc(String(m.via).replace('learned:', 'learned answer '))}` : ''}</div></div>`).join('') + (sending ? '<div class="typing"><span></span><span></span><span></span></div>' : ''));
   if (atBottom || sending) log.scrollTop = log.scrollHeight;
   log.onclick = (e) => { const b = e.target.closest('[data-say]'); if (b) say(st.conversation[+b.dataset.say]?.text, b); };
-  $('#ch-text', root).placeholder = LANG_HINT[st.guest?.language] || LANG_HINT.en;
+  lang = st.guest?.language || 'en';
+  $('#ch-text', root).placeholder = LANG_HINT[lang] || LANG_HINT.en;
   $('#ch-now', root).textContent = '';
-  $('#ch-req', root).innerHTML = st.requests.length
+  render($('#ch-req', root), st.requests.length
     ? st.requests.map((r) => `<div class="req"><div class="ic ${r.done ? 'done' : ''}"><i class="ti ${r.done ? 'ti-check' : 'ti-loader-2'}"></i></div><div><div style="font-weight:500">${esc(r.label)}</div><div class="muted" style="font-size:12.5px">${esc(r.stage)}${r.nextUpdate && !r.done ? ` · next update by ${esc(r.nextUpdate)}` : ''}</div></div></div>`).join('')
-    : '<div class="muted" style="font-size:13px">No open requests. Ask anything about your stay.</div>';
+    : '<div class="muted" style="font-size:13px">No open requests. Ask anything about your stay.</div>');
 }
 
 export function bindComposer(root, { send, onState }) {
@@ -46,7 +50,7 @@ export function bindComposer(root, { send, onState }) {
   const preview = $('#ch-attach', root);
   const showPreview = () => {
     preview.hidden = !image;
-    preview.innerHTML = image ? `<img src="${image}" alt="" /><span>Photo attached</span><button type="button" class="btn ghost sm" id="ch-unattach"><i class="ti ti-x"></i></button>` : '';
+    render(preview, image ? `<img src="${esc(image)}" alt="" /><span>Photo attached</span><button type="button" class="btn ghost sm" id="ch-unattach"><i class="ti ti-x"></i></button>` : '');
     if (image) $('#ch-unattach', root).onclick = () => { image = null; showPreview(); };
   };
   $('#ch-photo', root).onclick = () => $('#ch-file', root).click();
@@ -63,7 +67,7 @@ export function bindComposer(root, { send, onState }) {
   mic.onclick = async () => {
     if (rec) { // stop → transcribe → send
       const r = rec; rec = null;
-      mic.classList.remove('recording'); mic.innerHTML = '<i class="ti ti-loader-2 spin-i"></i>'; mic.disabled = true;
+      mic.classList.remove('recording'); render(mic, '<i class="ti ti-loader-2 spin-i"></i>'); mic.disabled = true;
       try {
         const wav = await r.stop();
         const res = await fetch('/api/voice/stt', { method: 'POST', headers: { 'content-type': 'audio/wav', 'x-as': location.pathname.startsWith('/guest') ? 'guest' : 'agent' }, body: wav });
@@ -72,10 +76,10 @@ export function bindComposer(root, { send, onState }) {
         if (!d.text) { toast("Didn't catch that — try again"); return; }
         ta.value = d.text; form.requestSubmit();
       } catch (x) { toast(x.message); }
-      finally { mic.disabled = false; mic.innerHTML = '<i class="ti ti-microphone"></i>'; }
+      finally { mic.disabled = false; render(mic, '<i class="ti ti-microphone"></i>'); }
       return;
     }
-    try { rec = await startRecording(); mic.classList.add('recording'); mic.innerHTML = '<i class="ti ti-player-stop-filled"></i>'; }
+    try { rec = await startRecording(); mic.classList.add('recording'); render(mic, '<i class="ti ti-player-stop-filled"></i>'); }
     catch { toast('Microphone not available'); }
   };
 
@@ -88,7 +92,7 @@ export function bindComposer(root, { send, onState }) {
     const btn = $('#ch-send', root);
     btn.disabled = true;
     const log = $('#ch-log', root);
-    log.insertAdjacentHTML('beforeend', `<div class="bubble guest">${img ? `<img class="bubble-photo" src="${img}" alt="" />` : ''}${esc(text)}</div><div class="typing"><span></span><span></span><span></span></div>`);
+    append(log, `<div class="bubble guest">${img ? `<img class="bubble-photo" src="${esc(img)}" alt="" />` : ''}${esc(text)}</div><div class="bubble arbio pending">${esc(ACK[lang] || ACK.en)}<div class="typing inline"><span></span><span></span><span></span></div></div>`);
     log.scrollTop = log.scrollHeight;
     try { onState(await send(text, img)); } catch (x) { toast(x.message); }
     btn.disabled = false;

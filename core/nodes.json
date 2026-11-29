@@ -129,6 +129,10 @@
     "building_mgmt": 60,
     "owner": 1440
   },
+  "timeSaved": {
+    "_about": "PLACEHOLDER: average minutes a person at Arbio would spend on one task the network did automatically (reading the case, looking things up, messaging, handing over). Used only for the console's 'time saved' estimate. Confirm with Arbio.",
+    "minutesPerAutoTask": 8
+  },
   "learning": {
     "_about": "How the network learns from people. Every human resolution is recorded. Every resolutions become learned answers, learned skills and learned rules. Low-risk ones activate automatically; risky ones stay proposed until a person approves.",
     "minExamples": 1,

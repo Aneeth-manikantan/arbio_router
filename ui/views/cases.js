@@ -1,5 +1,5 @@
 // Cases: list + timeline of one case (signals → rules fired and why → team tickets → guest messages, facts used).
-import { api, esc, $, prioDot, caseChip, scopeChip, caseIcon } from '../lib.js';
+import { api, esc, $, toast, prioDot, caseChip, scopeChip, caseIcon, render, append } from '../lib.js';
 import { store, route, go } from '../app.js';
 
 let filter = 'all';
@@ -9,13 +9,14 @@ export function renderCases(el) {
   const s = store.state;
   const { arg } = route();
   if (!$('#cs-list', el)) {
-    el.innerHTML = `<div class="split">
+    render(el, `<div class="split">
       <div class="card"><div class="card-h"><h2>Cases</h2><span class="faint" id="cs-count" style="font-size:12.5px"></span></div>
         <div class="filters" id="cs-filters">${['open', 'person', 'proactive', 'closed', 'all'].map((f) => `<button data-f="${f}">${{ open: 'Open', person: 'Needs a person', proactive: 'Caught early', closed: 'Closed', all: 'All' }[f]}</button>`).join('')}</div>
         <div class="list" id="cs-list"></div></div>
-      <div class="card" id="cs-detail"></div></div>`;
+      <div class="card" id="cs-detail"></div></div>`);
     $('#cs-filters', el).onclick = (e) => { if (e.target.dataset.f) { filter = e.target.dataset.f; renderCases(el); } };
     $('#cs-list', el).onclick = (e) => { const r = e.target.closest('.row'); if (r) go(`#/cases/${r.dataset.id}`); };
+    $('#cs-detail', el).onclick = partnerReply;
   }
   [...$('#cs-filters', el).children].forEach((b) => b.classList.toggle('on', b.dataset.f === filter));
   const order = { urgent: 0, high: 1, medium: 2, low: 3 };
@@ -24,26 +25,26 @@ export function renderCases(el) {
     .filter((i) => store.team === 'all' || s.tickets.some((t) => t.incidentId === i.id && t.team === store.team))
     .sort((a, b) => (a.status === 'closed') - (b.status === 'closed') || order[a.priority] - order[b.priority] || (a.openedAt < b.openedAt ? 1 : -1));
   $('#cs-count', el).textContent = `${list.length} shown`;
-  $('#cs-list', el).innerHTML = list.map((i) => `
+  render($('#cs-list', el), list.map((i) => `
     <div class="row ${arg === i.id ? 'sel' : ''}" data-id="${i.id}">
       ${prioDot(i.priority)}
       <div style="min-width:0"><div class="title">${caseIcon(i.caseType)} ${esc(i.label)} ${i.proactive ? '<span class="chip accent" style="margin-left:4px">caught early</span>' : ''}</div>
         <div class="meta">${esc(i.guests.join(', ') || '—')} · ${esc(i.units[0] || '')}${i.situationIds.length ? ` · ${esc(i.situationIds.join(', '))}` : ''}</div></div>
       <div style="display:flex;gap:6px;align-items:center">${scopeChip(i.scope)}${caseChip(i)}</div>
-    </div>`).join('') || '<div class="empty">No cases here.</div>';
+    </div>`).join('') || '<div class="empty">No cases here.</div>');
   const target = arg || list[0]?.id;
   if (target) renderDetail($('#cs-detail', el), target);
-  else $('#cs-detail', el).innerHTML = '<div class="empty">No cases yet. Sign in as a guest and send a message — the case appears here.</div>';
+  else render($('#cs-detail', el), '<div class="empty">No cases yet. Sign in as a guest and send a message — the case appears here.</div>');
 }
 
 async function renderDetail(box, id) {
   const d = await api(`case/${id}`).catch(() => null);
-  if (!d) { box.innerHTML = '<div class="empty">Case not found.</div>'; return; }
+  if (!d) { render(box, '<div class="empty">Case not found.</div>'); return; }
   const key = JSON.stringify([d.status, d.priority, d.tickets.map((t) => t.status + t.priority), d.history.length, d.messages.length]);
   if (detailCache.id === id && detailCache.key === key) return;
   const open = detailCache.id === id ? [...box.querySelectorAll('details[open]')].map((x) => x.dataset.k) : [];
   detailCache = { id, key };
-  box.innerHTML = detailHtml(d);
+  render(box, detailHtml(d));
   for (const k of open) box.querySelector(`details[data-k="${k}"]`)?.setAttribute('open', '');
 }
 
@@ -51,6 +52,24 @@ async function renderDetail(box, id) {
 // Order: what happened in one line → the 4-step story → conversation → what each team did → why (rules) → details on demand.
 
 const time = (local) => (local || '').slice(11, 16);
+const PARTY = { technician: 'technician', owner: 'owner', building_mgmt: 'building management' };
+
+/** Demo control: send what the outside partner answered; it enters the network as that partner's message. */
+async function partnerReply(e) {
+  const b = e.target.closest('[data-pr]');
+  if (!b) return;
+  const box = b.closest('.cd-partner');
+  const input = box.querySelector('input');
+  const text = b.dataset.pr === 'fixed' ? 'Repaired, it works again.' : input.value.trim();
+  if (!text) { input.focus(); return; }
+  box.querySelectorAll('button').forEach((x) => (x.disabled = true));
+  try {
+    const r = await api(`tickets/${box.dataset.tid}/partner-reply`, { text });
+    toast(r.status === 'done' ? 'Partner reply received: task done.' : 'Partner reply received.');
+    detailCache.key = null;
+  } catch (x) { toast(x.message); box.querySelectorAll('button').forEach((y) => (y.disabled = false)); }
+}
+
 const PRIO = { urgent: 'Urgent', high: 'High', medium: 'Medium', low: 'Low' };
 const RES = { email: 'email', guest: 'guest', guest_message: 'Guest' };
 
@@ -122,6 +141,9 @@ function teamWork(d) {
       <div class="cd-task ${c}"><span class="cd-ti"><i class="ti ${ic}"></i></span><div style="min-width:0">
         <div class="cd-tt">${esc(t.title.replace(/\s*\((?:support skill)\)/, ''))} <span class="cd-tl ${c}">${esc(label(t))}</span></div>
         ${t.actions.length && t.status !== 'needs_human' ? `<div class="cd-ta">${esc(cleanAction(t.actions[0]))}</div>` : ''}
+        ${t.status === 'waiting_external' ? `<div class="cd-partner" data-tid="${esc(t.id)}"><div class="faint" style="font-size:12px;margin-bottom:6px">Demo: answer as the ${esc(PARTY[t.waitingParty] || t.waitingParty || 'partner')}</div>
+          <div style="display:flex;gap:6px;flex-wrap:wrap"><input class="input" placeholder="e.g. Coming today at 16:00" style="flex:1;min-width:160px;height:34px" />
+          <button class="btn sm" data-pr="send">Send</button><button class="btn sm accent" data-pr="fixed"><i class="ti ti-check"></i>Fixed</button></div></div>` : ''}
         ${t.status === 'needs_human' ? `<div class="cd-why"><b>Why a person:</b> ${esc(t.humanReasonText || t.humanReason || '')}<div>${esc(t.brief || '')}</div><a class="btn sm" href="#/queue/${esc(t.team)}" style="margin-top:8px"><i class="ti ti-arrow-right"></i>Open in the queue</a></div>` : ''}
       </div></div>`; }).join('')}</div>`).join('')}</div>`;
 }

@@ -550,6 +550,7 @@ These numbers and behaviours are **our assumptions**, chosen so the system runs.
 
 | Value (placeholder) | Where | What it controls |
 |---|---|---|
+| **8 minutes** of team time per task the network does automatically | `nodes.json → timeSaved.minutesPerAutoTask` | The "Team time saved" estimate on the console |
 | Compensation **10% / 20% / 35% / 50%** of the nightly rate per affected night (low / medium / high / urgent) | `nodes.json → compensation.pctPerNight` | How much a guest gets back |
 | Severity per case (heating = high, wifi = medium, amenity = low, pests = refund of remaining nights, parking = refund of the paid extra) | `nodes.json → compensation.byCase` | Which percentage applies |
 | Affected nights = **1** unless known | `roles/common.mjs → compensation()` | Duration in the compensation formula |

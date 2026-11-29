@@ -1,5 +1,5 @@
 // Console: metrics, live team-node graph (tickets travel along edges), live feed of what happened and why.
-import { esc, $, caseIcon, prioDot } from '../lib.js';
+import { esc, $, caseIcon, prioDot, render, append } from '../lib.js';
 import { store, go as nav } from '../app.js';
 
 const POS = {
@@ -94,7 +94,7 @@ function updateGraph(s, sc) {
     const parts = PARTIES.has(id)
       ? [waiting ? `<tspan class="wait">${waiting} waiting</tspan>` : `<tspan>${asked} asked</tspan>`]
       : [`<tspan>${auto} auto</tspan>`, person ? `<tspan class="human"> · ${person} person</tspan>` : '', waiting ? `<tspan class="wait"> · ${waiting} waiting</tspan>` : ''];
-    sub.innerHTML = parts.join('');
+    render(sub, parts.join(''));
     const g = $(`#gn-${id}`);
     g.classList.toggle('dim', !sc.all && !sc.nodes.has(id));
     g.classList.toggle('has-human', person > 0);
@@ -154,7 +154,7 @@ export function renderConsole(el) {
   const humanTotal = sc.tickets.filter((t) => t.status === 'needs_human').length;
   if (!$('#c-graph', el)) {
     seen.init = false; seen.tickets = new Set(); seen.bus = 0; seen.feed = new Set(); seen.feedInit = false;
-    el.innerHTML = `
+    render(el, `
       <div id="c-banner"></div>
       <div class="metrics" id="c-metrics"></div>
       <div class="grid-console">
@@ -168,29 +168,30 @@ export function renderConsole(el) {
           <div class="feed" id="c-feed"></div>
         </div>
       </div>
-      <div class="card" style="margin-top:16px"><div class="card-h"><h2>Caught before the guest noticed</h2></div><div class="card-b" id="c-proactive"></div></div>`;
+      <div class="card" style="margin-top:16px"><div class="card-h"><h2>Caught before the guest noticed</h2></div><div class="card-b" id="c-proactive"></div></div>`);
     $('#c-graph', el).onclick = (e) => { const g = e.target.closest('.g-node'); if (g && g.dataset.id !== 'engine') nav(`#/queue/${g.dataset.id}`); };
     $('#c-feed', el).onclick = (e) => { const it = e.target.closest('.feed-item'); if (it?.dataset.inc) nav(`#/cases/${it.dataset.inc}`); };
     $('#c-proactive', el).onclick = (e) => { const it = e.target.closest('[data-inc]'); if (it) nav(`#/cases/${it.dataset.inc}`); };
   }
   $('#c-scope', el).textContent = sc.all ? 'live · click a team to see its work' : `live · only the flow of ${s.teams[store.team] || store.team}'s cases`;
-  $('#c-banner', el).innerHTML = s.status === 'booting' ? '<div class="banner"><span class="spin"></span>Starting…</div>' : s.bootError ? `<div class="banner">Started with a warning: ${esc(s.bootError)}</div>` : '';
-  $('#c-metrics', el).innerHTML = `
+  render($('#c-banner', el), s.status === 'booting' ? '<div class="banner"><span class="spin"></span>Starting…</div>' : s.bootError ? `<div class="banner">Started with a warning: ${esc(s.bootError)}</div>` : '');
+  render($('#c-metrics', el), `
     <div class="metric"><div class="k"><i class="ti ti-bolt"></i>Solved automatically</div><div class="v">${Math.round((m.autoRate || 0) * 100)}%</div><div class="s">${m.ticketsAuto || 0} of ${(m.ticketsAuto || 0) + (m.ticketsHuman || 0)} team tasks</div></div>
+    <div class="metric"><div class="k"><i class="ti ti-clock-check"></i>Team time saved</div><div class="v">${duration((m.ticketsAuto || 0) * (s.timeSaved?.minutesPerAutoTask || 8))}</div><div class="s">≈ ${s.timeSaved?.minutesPerAutoTask || 8} min per automatic task</div></div>
     <div class="metric"><div class="k"><i class="ti ti-stack-2"></i>Open cases</div><div class="v">${m.incidentsOpen || 0}</div><div class="s">${m.incidentsClosed || 0} closed</div></div>
     <div class="metric"><div class="k"><i class="ti ti-user"></i>Needs a person</div><div class="v">${humanTotal}</div><div class="s">each with a reason</div></div>
     <div class="metric"><div class="k"><i class="ti ti-hourglass"></i>Waiting on partners</div><div class="v">${m.ticketsWaitingExternal || 0}</div><div class="s">technician · owner · building</div></div>
-    <div class="metric"><div class="k"><i class="ti ti-arrows-exchange"></i>Team handoffs</div><div class="v">${m.handoffs || 0}</div><div class="s">along the network</div></div>`;
+    <div class="metric"><div class="k"><i class="ti ti-arrows-exchange"></i>Team handoffs</div><div class="v">${m.handoffs || 0}</div><div class="s">along the network</div></div>`);
   updateGraph(s, sc);
   const feed = [...s.feed].reverse().filter((h) => !/^(cleaning_finished|recheck|guide_checked)$/.test(h.change) && (sc.all || ownEvent(h, s))).slice(0, 70);
-  $('#c-feed', el).innerHTML = feed.length ? feed.map((h) => feedItem(h, s)).join('') : `<div class="empty" style="padding:30px">${sc.all ? 'Waiting for guests. Sign in as a guest in another window and send a message.' : 'Nothing for this team yet.'}</div>`;
+  render($('#c-feed', el), feed.length ? feed.map((h) => feedItem(h, s)).join('') : `<div class="empty" style="padding:30px">${sc.all ? 'Waiting for guests. Sign in as a guest in another window and send a message.' : 'Nothing for this team yet.'}</div>`);
   seen.feedInit = true;
   setTimeout(() => document.querySelectorAll('.feed-item.new').forEach((x) => x.classList.remove('new')), 1600);
   const pro = sc.incidents.filter((i) => i.proactive);
-  $('#c-proactive', el).innerHTML = pro.length
+  render($('#c-proactive', el), pro.length
     ? `<div style="display:flex;flex-wrap:wrap;gap:8px">${pro.map((i) => `<button class="btn sm" data-inc="${i.id}">${prioDot(i.priority)}${caseIcon(i.caseType)}${esc(i.label)}<span class="faint">· ${esc((i.units[0] || '').replace(/^\w+ /, ''))}</span></button>`).join('')}</div>
        ${s.alerts.map((a) => `<div class="fact" style="margin-top:10px"><b>${a.kind === 'knowledge_outdated' ? 'Outdated knowledge' : 'Contradiction'}:</b> ${esc(a.text)}</div>`).join('')}`
-    : '<span class="muted">Nothing yet.</span>';
+    : '<span class="muted">Nothing yet.</span>');
 }
 
 /** The same metrics as the network-wide ones, counted over one team's cases. */
@@ -219,4 +220,11 @@ function ownEvent(h, s) {
   }
   if (/^guest_message/.test(h.change || '')) return team === 'guest_comm' && s.tickets.some((t) => t.incidentId === h.incidentId && t.team === team);
   return /^(incident_opened|incident_closed|proactive|scope_promoted)/.test(h.change || '') && s.tickets.some((t) => t.incidentId === h.incidentId && t.team === team);
+}
+
+/** 95 → "1 h 35 min", 40 → "40 min". */
+function duration(min) {
+  if (min < 60) return `${min} min`;
+  const h = Math.floor(min / 60), m = min % 60;
+  return m ? `${h} h ${m} min` : `${h} h`;
 }

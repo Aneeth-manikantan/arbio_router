@@ -57,3 +57,35 @@ export const CASE_ICON = {
   door_code_change: 'ti-lock-password', general: 'ti-message-circle',
 };
 export const caseIcon = (t) => `<i class="ti ${CASE_ICON[t] || 'ti-circle-dot'}"></i>`;
+
+// ---------------------------------------------------------------- safe rendering
+// All UI markup goes through these two helpers instead of innerHTML / insertAdjacentHTML.
+// Values are escaped with esc() when the markup is built; on top of that, every fragment is parsed in the target's
+// context (so SVG stays SVG) and sanitized before it touches the page: no <script>, <iframe>, <object>, <embed>,
+// no inline event handlers (on…=), and no javascript: / non-image data: URLs. Event handlers are bound in JS only.
+const BLOCKED = new Set(['SCRIPT', 'IFRAME', 'OBJECT', 'EMBED', 'BASE', 'META', 'LINK', 'STYLE']);
+const URL_ATTRS = new Set(['href', 'src', 'xlink:href', 'action', 'formaction']);
+function sanitize(frag) {
+  const walker = document.createTreeWalker(frag, NodeFilter.SHOW_ELEMENT);
+  const drop = [];
+  for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+    if (BLOCKED.has(n.tagName.toUpperCase())) { drop.push(n); continue; }
+    for (const a of [...n.attributes]) {
+      const name = a.name.toLowerCase();
+      const v = a.value.replace(/[\s\u0000-\u001f]/g, '').toLowerCase();
+      if (name.startsWith('on')) n.removeAttribute(a.name);
+      else if (URL_ATTRS.has(name) && (v.startsWith('javascript:') || v.startsWith('vbscript:') || (v.startsWith('data:') && !v.startsWith('data:image/')))) n.removeAttribute(a.name);
+    }
+  }
+  drop.forEach((n) => n.remove());
+  return frag;
+}
+function fragment(el, markup) {
+  const range = document.createRange();
+  range.selectNodeContents(el);
+  return sanitize(range.createContextualFragment(String(markup ?? '')));
+}
+/** Replace the element's content with sanitized markup. */
+export function render(el, markup) { if (el) el.replaceChildren(fragment(el, markup)); }
+/** Append sanitized markup at the end of the element. */
+export function append(el, markup) { if (el) el.append(fragment(el, markup)); }

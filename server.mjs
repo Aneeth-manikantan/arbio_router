@@ -3,7 +3,7 @@
 // Usage: node server.mjs [--offline] [--port=3000]
 import { createServer } from 'node:http';
 import { readFileSync, existsSync } from 'node:fs';
-import { join, dirname, extname } from 'node:path';
+import { join, dirname, extname, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
 
@@ -18,6 +18,10 @@ const { ingestSmart } = await import('./core/understand.mjs');
 const { buildFacts } = await import('./core/facts.mjs');
 const { llmAvailable, llmConfig } = await import('./core/llm.mjs');
 const { readPhoto, withPhoto } = await import('./core/photos.mjs');
+const { structured } = await import('./core/llm.mjs');
+const { PARTNER_UPDATE } = await import('./core/prompts.mjs');
+const { messageLanguage } = await import('./core/roles/common.mjs');
+const PARTY_NAME = { technician: 'technician', building_mgmt: 'building management', owner: 'owner' };
 const { partners, speak, transcribe, guessLanguage } = await import('./core/partners.mjs');
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -108,6 +112,7 @@ function agentState() {
     alerts: s.alerts,
     learning: { answers: s.learning?.answers || [], skills: s.learning?.skills || [], rules: s.learning?.rules || [], resolutions: (s.learning?.resolutions || []).length },
     humanReasons: cfg.humanRequired,
+    timeSaved: cfg.timeSaved || { minutesPerAutoTask: 8 },
     teams: Object.fromEntries(Object.entries(cfg.nodes).map(([k, n]) => [k, n.name])),
   };
 }
@@ -174,7 +179,20 @@ const sideOf = (req, url) => ((req.headers['x-as'] || url.searchParams.get('as')
 const sessionOf = (req, url) => sessions.get(cookieOf(req)[`sid_${sideOf(req, url)}`]) || null;
 
 // ---------------------------------------------------------------- http
-const send = (res, code, body, headers = {}) => { res.writeHead(code, { 'content-type': 'application/json; charset=utf-8', ...headers }); res.end(JSON.stringify(body)); };
+// Security headers on every response. The CSP only allows our own scripts (no inline scripts), the font and icon CDNs,
+// and data:/blob: for guest photos and voice playback.
+const SECURITY_HEADERS = {
+  'content-security-policy': [
+    "default-src 'self'", "script-src 'self'", "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://cdn.jsdelivr.net",
+    "font-src 'self' https://fonts.gstatic.com https://cdn.jsdelivr.net", "img-src 'self' data: blob:", "media-src 'self' blob:",
+    "connect-src 'self'", "object-src 'none'", "base-uri 'none'", "frame-ancestors 'none'", "form-action 'self'",
+  ].join('; '),
+  'x-content-type-options': 'nosniff',
+  'referrer-policy': 'no-referrer',
+  'x-frame-options': 'DENY',
+  'permissions-policy': 'camera=(), geolocation=(), microphone=(self)',
+};
+const send = (res, code, body, headers = {}) => { res.writeHead(code, { ...SECURITY_HEADERS, 'content-type': 'application/json; charset=utf-8', ...headers }); res.end(JSON.stringify(body)); };
 const MAX_BODY = 12 * 1024 * 1024; // photos and voice notes; anything bigger is refused
 const readRaw = (req) => new Promise((resolve, reject) => {
   const chunks = []; let n = 0;
@@ -190,9 +208,11 @@ const server = createServer(async (req, res) => {
   const p = url.pathname;
   try {
     if (!p.startsWith('/api/')) {
-      const file = join(UI, p === '/' ? 'index.html' : p.replace(/\.\.+/g, ''));
-      if (existsSync(file) && !file.endsWith('/')) { res.writeHead(200, { 'content-type': MIME[extname(file)] || 'text/plain', 'cache-control': 'no-store' }); return res.end(readFileSync(file)); }
-      res.writeHead(200, { 'content-type': MIME['.html'] });
+      // Static files: the resolved path must stay inside ui/ (no ../ tricks); anything else gets the app shell.
+      const file = resolve(UI, '.' + decodeURIComponent(p === '/' ? '/index.html' : p));
+      const inside = file.startsWith(resolve(UI) + sep);
+      if (inside && MIME[extname(file)] && existsSync(file)) { res.writeHead(200, { ...SECURITY_HEADERS, 'content-type': MIME[extname(file)], 'cache-control': 'no-store' }); return res.end(readFileSync(file)); }
+      res.writeHead(200, { ...SECURITY_HEADERS, 'content-type': MIME['.html'] });
       return res.end(readFileSync(join(UI, 'index.html')));
     }
     const sess = sessionOf(req, url);
@@ -211,7 +231,7 @@ const server = createServer(async (req, res) => {
       if (!partners.gradium()) return send(res, 503, { error: 'Voice is not configured' });
       if (!String(body.text || '').trim()) return send(res, 400, { error: 'No text' });
       const wav = await speak(String(body.text), guessLanguage(body.text));
-      res.writeHead(200, { 'content-type': 'audio/wav', 'cache-control': 'no-store' });
+      res.writeHead(200, { ...SECURITY_HEADERS, 'content-type': 'audio/wav', 'cache-control': 'no-store' });
       return res.end(wav);
     }
     if (p === '/api/features') return send(res, 200, { photos: partners.gemini(), voice: partners.gradium(), webSearch: partners.tavily() });
@@ -260,6 +280,42 @@ const server = createServer(async (req, res) => {
     if (p.startsWith('/api/guest/')) return send(res, 200, guestState(p.split('/').pop()));
     if (p === '/api/chat' && req.method === 'POST') return send(res, 200, await chat(body.reservationId, body.text, body.image));
     if (p === '/api/reset' && req.method === 'POST') { await run(boot); return send(res, 200, { ok: true }); }
+    // Demo only: the team types what an outside partner (technician, owner, building management) answered.
+    // It enters as a normal signal from that party, so the network handles it exactly like a real reply.
+    if (p.match(/^\/api\/tickets\/[^/]+\/partner-reply$/) && req.method === 'POST') {
+      const id = p.split('/')[3];
+      const text = String(body.text || '').trim();
+      if (!text) return send(res, 400, { error: 'Write what the partner said' });
+      const out = await run(async () => {
+        const e = app.engine;
+        const t = e.tickets.find((x) => x.id === id);
+        if (!t || t.status !== 'waiting_external') return { error: 'This task is not waiting for a partner' };
+        const inc = e.incidents.find((i) => i.id === t.incidentId);
+        const owner = world.raw.people.find((x) => x.type === 'Owner');
+        const as = { technician: { kind: 'technician_note', by: 'Technician' }, building_mgmt: { kind: 'email', by: 'Building management' }, owner: { kind: 'email', by: owner?.name || 'Owner' } }[t.waitingParty] || { kind: 'email', by: t.waitingParty };
+        const at = clockNow() > e.now ? clockNow() : new Date(new Date(e.now).getTime() + 1000).toISOString();
+        e.now = at;
+        await ingestSmart(e, { at, kind: as.kind, by: as.by, text, refs: { reservationResourceId: inc?.reservationIds?.[0], unitResourceId: inc?.unitIds?.[0] } });
+        await app.network.process();
+        // Guest Communication tells every guest of this case what the partner's answer means for them.
+        if (live && inc) for (const rid of inc.reservationIds) {
+          const r = world.reservationById.get(rid);
+          const first = inc.signalIds.map((sid) => e.signals.find((x) => x.id === sid)).find((x) => x?.kind === 'guest_message');
+          if (!r) continue;
+          try {
+            const u = await structured({ system: PARTNER_UPDATE.system, schema: PARTNER_UPDATE.schema, user: PARTNER_UPDATE.user({ guest: { firstName: r.guest.firstName, language: messageLanguage(first, r) }, problem: first?.shownText || first?.text || inc.caseType, party: PARTY_NAME[t.waitingParty] || 'partner', reply: text }) });
+            if (u.data.send && u.data.message.trim()) {
+              inc.guestMessages.push({ key: 'partner_update', text: u.data.message.trim(), at: e.now, status: 'sent_auto', reservationId: rid, via: 'partner_update' });
+              e.log({ incidentId: inc.id, change: 'guest_message_sent_auto', reason: `Update after the ${PARTY_NAME[t.waitingParty] || 'partner'} answered` });
+            }
+          } catch (x) { console.error('partner update:', x.message); }
+        }
+        return { ok: true, party: t.waitingParty, status: e.tickets.find((x) => x.id === id)?.status };
+
+      });
+      broadcast();
+      return send(res, out.error ? 400 : 200, out);
+    }
     if (p.match(/^\/api\/tickets\/[^/]+\/resolve$/) && req.method === 'POST') {
       const id = p.split('/')[3];
       const out = await run(() => { if (clockNow() > app.engine.now) app.engine.now = clockNow(); return app.network.completeByHuman(id, body); });

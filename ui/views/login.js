@@ -1,4 +1,4 @@
-import { api, esc, $, SIDE } from '../lib.js';
+import { api, esc, $, SIDE, render, append } from '../lib.js';
 
 let mode = SIDE || localStorage.getItem('loginMode') || 'guest';
 
@@ -20,7 +20,7 @@ const heroGraph = `
 
 export async function renderLogin(root, onLogin) {
   const guests = await api('demo-guests').catch(() => []);
-  root.innerHTML = `
+  render(root, `
   <div class="lp">
     <div class="lp-bg" aria-hidden="true"><span class="blob b1"></span><span class="blob b2"></span><span class="blob b3"></span><span class="grid"></span></div>
     <header class="lp-bar">
@@ -55,13 +55,13 @@ export async function renderLogin(root, onLogin) {
       <section class="lp-card card" id="lp-card"></section>
     </main>
     <p class="note">Demo sign-in for the hackathon. No real accounts or passwords.</p>
-  </div>`;
+  </div>`);
 
   const paint = () => {
     root.querySelectorAll('.lp-switch button').forEach((b) => b.classList.toggle('on', b.dataset.m === mode));
     const card = $('#lp-card');
     if (mode === 'guest') {
-      card.innerHTML = `
+      render(card, `
         <div class="lp-card-h"><div class="ic"><i class="ti ti-luggage"></i></div><div><h2>Your stay</h2><p class="muted">Chat with Arbio and follow your requests.</p></div></div>
         <form id="guest-form">
           <div class="field"><label class="label" for="booking">Booking number</label><input class="input" id="booking" placeholder="5147351108" autocomplete="off" /></div>
@@ -71,7 +71,7 @@ export async function renderLogin(root, onLogin) {
         </form>
         <div class="lp-demo"><span class="label">Try a demo guest <span class="faint">(sends their question)</span></span>
           <div class="demo-guests">${guests.map((g) => `<button type="button" data-b="${esc(g.booking)}" data-l="${esc(g.lastName)}" data-q="${esc(g.question || '')}" title="${esc(g.question || g.situationTitle)}">${esc(g.name)}<span>${esc(g.situation)}</span></button>`).join('')}</div>
-        </div>`;
+        </div>`);
       card.querySelector('.demo-guests').onclick = (e) => {
         const b = e.target.closest('button');
         if (!b) return;
@@ -89,7 +89,7 @@ export async function renderLogin(root, onLogin) {
         catch (x) { err.textContent = x.message; err.hidden = false; }
       };
     } else {
-      card.innerHTML = `
+      render(card, `
         <div class="lp-card-h"><div class="ic dark"><i class="ti ti-shield-check"></i></div><div><h2>Arbio team</h2><p class="muted">Supervise the network, resolve what needs a person, approve what it learned.</p></div></div>
         <form id="agent-form">
           <div class="field"><label class="label" for="email">Email</label><input class="input" id="email" value="supervisor@arbio.demo" /></div>
@@ -105,7 +105,7 @@ export async function renderLogin(root, onLogin) {
         </form>
         <div class="lp-demo"><span class="label">What you'll see</span>
           <div class="lp-list"><div><i class="ti ti-topology-star-3"></i>Live team network as guests write in</div><div><i class="ti ti-user-check"></i>Only the tasks that need a person, with a brief</div><div><i class="ti ti-school"></i>Lessons the network learned, to approve</div></div>
-        </div>`;
+        </div>`);
       $('#agent-form').onsubmit = async (e) => {
         e.preventDefault();
         onLogin(await api('login', { role: 'agent', email: $('#email').value, name: 'Arbio supervisor', team: $('#team').value }));

@@ -1,5 +1,5 @@
 // Human queue: only what needs a person, with the brief. Resolve with a reply / handoff / job and teach the network.
-import { api, esc, $, $$, toast, prioDot, caseIcon } from '../lib.js';
+import { api, esc, $, $$, toast, prioDot, caseIcon, render, append } from '../lib.js';
 import { store, route, go } from '../app.js';
 
 const drafts = {};
@@ -57,14 +57,14 @@ export function renderQueue(el) {
       ${filt.priority || filt.caseType ? '<button class="btn ghost sm" id="q-clear">Clear</button>' : ''}
       <span class="faint" style="font-size:12.5px">${tickets.length} of ${all.length}</span></div>` : '';
   tickets.sort((a, b) => order[a.priority] - order[b.priority]);
-  el.innerHTML = `
+  render(el, `
     <div style="display:flex;align-items:center;gap:12px;margin-bottom:14px">
       <h1>Needs a person</h1><span class="chip human">${all.length}</span>
       <span class="muted" style="font-size:13px">${team === 'all' ? 'All teams' : esc(s.teams[team])} · everything else is handled by the network</span>
       ${arg ? '<a class="btn ghost sm" href="#/queue" style="margin-left:auto">Show all</a>' : ''}
     </div>
     ${filters}
-    ${tickets.length ? `<div class="queue">${tickets.map((t) => card(t, s)).join('')}</div>` : `<div class="card empty"><i class="ti ti-circle-check"></i><h2>${all.length ? 'Nothing matches these filters' : 'Nothing needs a person right now'}</h2><p>${all.length ? 'Change or clear the filters.' : `The network is handling everything${team !== 'all' ? ' for this team' : ''}.`}</p></div>`}`;
+    ${tickets.length ? `<div class="queue">${tickets.map((t) => card(t, s)).join('')}</div>` : `<div class="card empty"><i class="ti ti-circle-check"></i><h2>${all.length ? 'Nothing matches these filters' : 'Nothing needs a person right now'}</h2><p>${all.length ? 'Change or clear the filters.' : `The network is handling everything${team !== 'all' ? ' for this team' : ''}.`}</p></div>`}`);
   if ($('#q-prio', el)) {
     $('#q-prio', el).onchange = (e) => { filt.priority = e.target.value; e.target.blur(); renderQueue(el); };
     $('#q-kind', el).onchange = (e) => { filt.caseType = e.target.value; e.target.blur(); renderQueue(el); };

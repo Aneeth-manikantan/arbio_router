@@ -133,6 +133,7 @@ The guest gets an immediate reply ("a colleague will get back to you by …") an
 | 1 | Team | Sign in as **Arbio team** (All teams) | The console starts at **0 tasks, 0 cases** |
 | 2 | Guest | Sign in as **Sarah** `HM5XXWHBJE` / `Whitfield`, ask *"The shower is ice cold, radiators too"* | An honest reply: heating work in the building today, no technician needed |
 | 3 | Team | Watch the **Console**, then click the case in the feed | A **building incident** from the heating-maintenance email, no technician sent. **Cases** shows the rules and reasons |
+| 3b | Team | In that case, on the task **waiting for building management**, click **Fixed** (or type their answer) | The task is done, the case closes, and Sarah gets *"the heating and hot water are back…"* in her chat |
 | 4 | Guest | Sign in as **Laura** `5191412281` / `Bianchi`, ask *"Avete un lettino e un seggiolone?"* | An Italian reply within seconds: cot from storage in the building, high chair being organised |
 | 5 | Team | Watch the **Console** feed | Laura's message is routed: Cleaning brings the cot, Property Management orders the high chair, all automatic |
 | 6 | Guest | Log out, sign in as **Henrik** `DIR-90257` / `Lund`, ask *"Is there a pharmacy nearby that's open on Saturday?"* | "A colleague will get back to you by …": nothing in the data answers it |

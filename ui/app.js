@@ -1,5 +1,5 @@
 // App shell: session, routing, live updates (SSE), top bar. Views live in /views.
-import { api, esc, $, toast, initials, SIDE } from './lib.js';
+import { api, esc, $, toast, initials, SIDE, render, append } from './lib.js';
 import { renderLogin } from './views/login.js';
 import { renderConsole } from './views/console.js';
 import { renderCases } from './views/cases.js';
@@ -56,7 +56,7 @@ function renderShell() {
   const humanCount = s.tickets.filter((t) => t.status === 'needs_human' && (store.team === 'all' || t.team === store.team)).length;
   const proposed = [...s.learning.answers, ...s.learning.skills, ...s.learning.rules].filter((x) => x.status === 'proposed').length;
   if (!$('.topbar')) {
-    root.innerHTML = `
+    render(root, `
       <header class="topbar">
         <div class="brand"><div class="brand-mark"><i class="ti ti-route"></i></div>Arbio Router</div>
         <nav class="tabs" id="tabs"></nav>
@@ -64,16 +64,16 @@ function renderShell() {
         <select class="select" id="team" style="width:auto;height:32px;font-size:13px"></select>
         <div class="user"><div class="avatar">${esc(initials(store.me.name))}</div><button class="btn ghost sm" id="logout"><i class="ti ti-logout"></i></button></div>
       </header>
-      <main class="page"><div id="view"></div></main>`;
+      <main class="page"><div id="view"></div></main>`);
     $('#logout').onclick = async () => { await api('logout', {}); store.me = null; start(); };
     $('#team').onchange = async (e) => { store.team = e.target.value; localStorage.setItem('team', store.team); await api('team', { team: store.team }); renderShell(); };
   }
-  $('#tabs').innerHTML = TABS.map((t) => `<a class="tab ${view === t.id ? 'active' : ''}" href="#/${t.id}"><i class="ti ${t.icon}"></i><span class="label-t">${t.label}</span>${t.id === 'queue' && humanCount ? `<span class="count">${humanCount}</span>` : ''}${t.id === 'learned' && proposed ? `<span class="count">${proposed}</span>` : ''}</a>`).join('');
+  render($('#tabs'), TABS.map((t) => `<a class="tab ${view === t.id ? 'active' : ''}" href="#/${t.id}"><i class="ti ${t.icon}"></i><span class="label-t">${t.label}</span>${t.id === 'queue' && humanCount ? `<span class="count">${humanCount}</span>` : ''}${t.id === 'learned' && proposed ? `<span class="count">${proposed}</span>` : ''}</a>`).join(''));
   const teamSel = $('#team');
-  if (!teamSel.options.length) teamSel.innerHTML = `<option value="all">All teams</option>${Object.entries(s.teams).filter(([k]) => !['technician', 'building_mgmt', 'owner'].includes(k)).map(([k, n]) => `<option value="${k}">${esc(n)}</option>`).join('')}`;
+  if (!teamSel.options.length) render(teamSel, `<option value="all">All teams</option>${Object.entries(s.teams).filter(([k]) => !['technician', 'building_mgmt', 'owner'].includes(k)).map(([k, n]) => `<option value="${k}">${esc(n)}</option>`).join('')}`);
   teamSel.value = store.team;
   const v = $('#view');
-  if (store.view !== view) { v.innerHTML = ''; store.view = view; }
+  if (store.view !== view) { render(v, ''); store.view = view; }
   (VIEWS[view] || renderConsole)(v);
 }
 
@@ -83,7 +83,7 @@ export async function start() {
   if (!SIDE) return renderLogin(root, (me) => { if (me.team) localStorage.setItem('team', me.team); location.href = me.role === 'guest' ? '/guest' : '/team'; });
   store.me = await api('me').catch(() => ({ role: null }));
   store.view = null;
-  root.innerHTML = '';
+  render(root, '');
   if (!store.me.role) return renderLogin(root, async (me) => { store.me = me; if (me.team) { store.team = me.team; localStorage.setItem('team', me.team); } await start(); });
   connect();
   if (store.me.role === 'guest') return renderGuest(root, {});

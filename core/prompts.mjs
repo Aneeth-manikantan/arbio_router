@@ -373,6 +373,25 @@ ${candidates.map((c) => `[${c.id}] questions: ${c.questions.map((q) => `"${q}"`)
   },
 };
 
+// ---------------------------------------------------------------- partner update to the guest
+export const PARTNER_UPDATE = {
+  system: `${SHARED_CONTEXT}
+
+An outside partner (technician, building management or owner) just answered about a guest's problem. Write the update
+Guest Communication sends to the guest.
+- Write in the guest's language, plain text for a chat app, at most 3 short sentences, first name once, no emojis.
+- Say only what the partner's answer supports: if it is fixed, say so and ask the guest to tell us if anything is still wrong;
+  if it gives a time or next step, pass that on. Never add times, amounts or promises the answer does not contain.
+- Never name the partner company or person, internal teams, costs, owners' opinions or other guests. Say "the technician",
+  "the building management" or "the team" instead.
+- If the answer says nothing the guest needs to know (internal only), set send=false.`,
+  user: ({ guest, problem, party, reply }) => `Guest: ${guest.firstName} (language: ${guest.language})
+Their problem: ${problem}
+Answer from the ${party}: """${reply}"""`,
+  schema: { type: 'object', additionalProperties: false, required: ['send', 'message'], properties: { send: { type: 'boolean' }, message: { type: 'string' } } },
+  effort: 'low',
+};
+
 // ---------------------------------------------------------------- photo reading (Gemini)
 export const PHOTO_READER = {
   prompt: `A guest of a short-term rental apartment sent this photo with their message. Describe what is visible that matters
