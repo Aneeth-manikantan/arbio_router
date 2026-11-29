@@ -98,8 +98,8 @@ export class Network {
         }
       } else if (r.outcome === 'wait') {
         const waitMin = this.cfg.externalWaitMinutes?.[r.party] ?? 120;
-        const dueAt = new Date(new Date(this.engine.now).getTime() + waitMin * 60000).toISOString();
-        this.engine.setTicket(ticket, { status: 'waiting_external', waitingParty: r.party, dueAt }, `${name} node: ${(r.actions || []).join(' · ')} (chase after ${waitMin} min)`);
+        const dueAt = r.until && r.until > this.engine.now ? r.until : new Date(new Date(this.engine.now).getTime() + waitMin * 60000).toISOString();
+        this.engine.setTicket(ticket, { status: 'waiting_external', waitingParty: r.party, dueAt }, `${name} node: ${(r.actions || []).join(' · ')} (${r.until ? `until ${local(dueAt)}` : `chase after ${waitMin} min`})`);
         node.state.waiting.push(ticket.id);
       } else {
         this.engine.setTicket(ticket, { status: 'needs_human', resolution: 'human', humanReason: r.reason, brief: r.brief }, `${this.cfg.humanRequired[r.reason] || r.reason}: ${r.brief}`);
@@ -150,11 +150,13 @@ export class Network {
       const by = sig.by || '';
       const party = sig.kind === 'technician_note' || people.some((p) => p.type === 'Technician' && by === p.name) ? 'technician'
         : /hausverwaltung|building management|\bHV\b/i.test(`${by} ${sig.text}`) ? 'building_mgmt'
-        : people.some((p) => p.type === 'Owner' && (by === p.name || by.includes(p.name))) ? 'owner' : null;
+        : people.some((p) => p.type === 'Owner' && (by === p.name || by.includes(p.name))) ? 'owner'
+        : /^cleaning partner$/i.test(by) ? 'cleaning' : null;
       if (!party) continue;
       for (const t of this.engine.tickets.filter((t) => t.status === 'waiting_external' && t.waitingParty === party)) {
         const inc = this.engine.incidents.find((i) => i.id === t.incidentId);
         if (!inc || !(inc.reservationIds.includes(sig.reservationId) || inc.unitIds.includes(sig.unitId))) continue;
+        t.actions = [`Reply from the ${{ cleaning: "cleaning partner", building_mgmt: "building management" }[party] || party}: "${sig.text.slice(0, 160)}"`, ...(t.actions || [])];
         this.engine.setTicket(t, { status: 'done', resolution: 'auto', reply: sig.text }, `Reply from ${party}: "${sig.text.slice(0, 120)}"`, sig);
         const n = this.nodes[t.team];
         if (n) n.state.waiting = n.state.waiting.filter((id) => id !== t.id);

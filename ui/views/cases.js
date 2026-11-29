@@ -52,7 +52,12 @@ async function renderDetail(box, id) {
 // Order: what happened in one line → the 4-step story → conversation → what each team did → why (rules) → details on demand.
 
 const time = (local) => (local || '').slice(11, 16);
-const PARTY = { technician: 'technician', owner: 'owner', building_mgmt: 'building management' };
+// One-click answers per partner for the demo.
+const QUICK = {
+  cleaning: [{ label: '<i class="ti ti-check"></i>No damage', text: 'Checkout done, photos taken: no damage found.', cls: 'accent' }, { label: '<i class="ti ti-alert-triangle"></i>Damage found', text: 'Checkout photos show damage: broken chair and a stain on the sofa.', cls: '' }],
+  default: [{ label: '<i class="ti ti-check"></i>Fixed', text: 'Repaired, it works again.', cls: 'accent' }],
+};
+const PARTY = { technician: 'technician', owner: 'owner', building_mgmt: 'building management', cleaning: 'cleaning partner' };
 
 /** Demo control: send what the outside partner answered; it enters the network as that partner's message. */
 async function partnerReply(e) {
@@ -60,7 +65,7 @@ async function partnerReply(e) {
   if (!b) return;
   const box = b.closest('.cd-partner');
   const input = box.querySelector('input');
-  const text = b.dataset.pr === 'fixed' ? 'Repaired, it works again.' : input.value.trim();
+  const text = b.dataset.pr === 'quick' ? b.dataset.text : input.value.trim();
   if (!text) { input.focus(); return; }
   box.querySelectorAll('button').forEach((x) => (x.disabled = true));
   try {
@@ -131,6 +136,15 @@ function photoBlock(p) {
       : `<span class="faint">${esc(p.note || 'Photo not read')}</span>`}</div></div>`;
 }
 
+/** Proactive cases: no guest wrote, so show what in the data made the network open it. */
+function caughtEarly(d) {
+  if (!d.proactive) return '';
+  const reasons = [...new Set(d.history.filter((h) => h.change === 'proactive' && h.reason).map((h) => h.reason))];
+  return `<div class="cd-early"><div class="cd-early-h"><i class="ti ti-eye"></i>Caught before any guest noticed — why</div>
+    ${reasons.map((r) => `<div class="cd-early-r">${esc(r)}</div>`).join('') || '<div class="cd-early-r">Found by the proactive check of the data.</div>'}
+    <div class="faint" style="font-size:12px;margin-top:6px">Found by comparing Arbio's data (locks, equipment, messages, emails, bookings). No guest message was needed.</div></div>`;
+}
+
 function teamWork(d) {
   const byTeam = {};
   for (const t of d.tickets) (byTeam[t.teamName] ||= []).push(t);
@@ -143,7 +157,7 @@ function teamWork(d) {
         ${t.actions.length && t.status !== 'needs_human' ? `<div class="cd-ta">${esc(cleanAction(t.actions[0]))}</div>` : ''}
         ${t.status === 'waiting_external' ? `<div class="cd-partner" data-tid="${esc(t.id)}"><div class="faint" style="font-size:12px;margin-bottom:6px">Demo: answer as the ${esc(PARTY[t.waitingParty] || t.waitingParty || 'partner')}</div>
           <div style="display:flex;gap:6px;flex-wrap:wrap"><input class="input" placeholder="e.g. Coming today at 16:00" style="flex:1;min-width:160px;height:34px" />
-          <button class="btn sm" data-pr="send">Send</button><button class="btn sm accent" data-pr="fixed"><i class="ti ti-check"></i>Fixed</button></div></div>` : ''}
+          <button class="btn sm" data-pr="send">Send</button>${(QUICK[t.waitingParty] || QUICK.default).map((q) => `<button class="btn sm ${q.cls}" data-pr="quick" data-text="${esc(q.text)}">${q.label}</button>`).join('')}</div></div>` : ''}
         ${t.status === 'needs_human' ? `<div class="cd-why"><b>Why a person:</b> ${esc(t.humanReasonText || t.humanReason || '')}<div>${esc(t.brief || '')}</div><a class="btn sm" href="#/queue/${esc(t.team)}" style="margin-top:8px"><i class="ti ti-arrow-right"></i>Open in the queue</a></div>` : ''}
       </div></div>`; }).join('')}</div>`).join('')}</div>`;
 }
@@ -203,6 +217,7 @@ function detailHtml(d) {
         <span class="chip ${st.cls}"><i class="ti ${st.icon}"></i>${st.text}</span>
         <span class="faint" style="font-size:12px">${prioDot(d.priority)} ${PRIO[d.priority] || d.priority}${d.scope && d.scope !== 'reservation' ? ` · ${esc(d.scope)}` : ''}</span></div></div>
     <p class="cd-summary">${esc(oneLine(d))}</p>
+    ${caughtEarly(d)}
     ${steps(d)}
     ${conversation(d)}
     ${teamWork(d)}

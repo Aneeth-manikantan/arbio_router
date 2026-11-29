@@ -11,6 +11,8 @@ export const done = (...actions) => ({ outcome: 'auto', actions: actions.filter(
 export const human = (reason, brief, actions = []) => ({ outcome: 'human', reason, brief, actions });
 export const handoff = (handoffs, ...actions) => ({ outcome: 'handoff', handoffs, actions: actions.filter(Boolean) });
 export const wait = (party, ...actions) => ({ outcome: 'wait', party, actions: actions.filter(Boolean) });
+/** Wait for a party until a known moment (e.g. the guest's checkout) instead of the default chase time. */
+export const waitUntil = (party, until, ...actions) => ({ outcome: 'wait', party, until, actions: actions.filter(Boolean) });
 
 /** Reply in the language the guest wrote in (detected by the classifier); fall back to the booking profile. */
 export const messageLanguage = (sig, r) => (sig?.classified?.language && sig.classified.language !== 'other' ? sig.classified.language : r?.guest.preferredLanguage || 'en');

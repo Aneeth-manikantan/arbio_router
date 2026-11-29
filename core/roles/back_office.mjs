@@ -1,5 +1,5 @@
 // Back-office nodes: Guest Experience, Central Ops, FinOps, cleaning partner.
-import { done, human, handoff, deliver, day, reservationOf, compensation, findReplacement, factsWith } from './common.mjs';
+import { done, human, handoff, deliver, day, reservationOf, compensation, findReplacement, factsWith, waitUntil } from './common.mjs';
 
 export const guestExperience = {
   id: 'guest_experience',
@@ -46,7 +46,12 @@ export const finops = {
       return done(`Refund of ${t.data?.amount ?? '?'} EUR issued via the booking channel`, msg);
     },
     send_payment_link: (t, c) => done(`Payment link sent (${t.title})`),
-    deposit_claim: (t, c) => done('Filed a damage claim with the booking channel using the checkout photos'),
+    /** A damage claim needs evidence: wait for the cleaning partner's checkout photos; a claim is filed only if they show damage. */
+    deposit_claim: (t, c) => {
+      const r = reservationOf(c);
+      const until = r?.departureDate ? new Date(`${r.departureDate}T18:00:00+01:00`).toISOString() : null;
+      return waitUntil('cleaning', until, `Waiting for the cleaning partner's checkout photos${r?.departureDate ? ` (checkout ${r.departureDate})` : ''} — a claim is filed only if they show damage`);
+    },
   },
 };
 

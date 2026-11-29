@@ -21,7 +21,7 @@ const { readPhoto, withPhoto } = await import('./core/photos.mjs');
 const { structured } = await import('./core/llm.mjs');
 const { PARTNER_UPDATE } = await import('./core/prompts.mjs');
 const { messageLanguage } = await import('./core/roles/common.mjs');
-const PARTY_NAME = { technician: 'technician', building_mgmt: 'building management', owner: 'owner' };
+const PARTY_NAME = { technician: 'technician', building_mgmt: 'building management', owner: 'owner', cleaning: 'cleaning partner' };
 const { partners, speak, transcribe, guessLanguage } = await import('./core/partners.mjs');
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -44,6 +44,7 @@ async function boot() {
   app.status = 'booting';
   app.unsubscribe?.();
   app.startedAt = Date.now();
+  app.proactiveScheduled = false;
   const engine = new Engine(world, { facts: buildFacts(world), now: world.snapshotAt });
   const network = new Network(engine, cfg, { useLlm: live });
   app.engine = engine;
@@ -274,7 +275,7 @@ const server = createServer(async (req, res) => {
 
     // ---- agent
     if (p === '/api/team' && req.method === 'POST') { sess.team = body.team || 'all'; return send(res, 200, sess); }
-    if (p === '/api/state') return send(res, 200, agentState());
+    if (p === '/api/state') { scheduleProactiveCheck(); return send(res, 200, agentState()); }
     if (p.startsWith('/api/case/')) { const d = caseDetail(p.split('/').pop()); return d ? send(res, 200, d) : send(res, 404, { error: 'Unknown case' }); }
     if (p === '/api/bookings') return send(res, 200, demoGuests());
     if (p.startsWith('/api/guest/')) return send(res, 200, guestState(p.split('/').pop()));
@@ -292,13 +293,16 @@ const server = createServer(async (req, res) => {
         if (!t || t.status !== 'waiting_external') return { error: 'This task is not waiting for a partner' };
         const inc = e.incidents.find((i) => i.id === t.incidentId);
         const owner = world.raw.people.find((x) => x.type === 'Owner');
-        const as = { technician: { kind: 'technician_note', by: 'Technician' }, building_mgmt: { kind: 'email', by: 'Building management' }, owner: { kind: 'email', by: owner?.name || 'Owner' } }[t.waitingParty] || { kind: 'email', by: t.waitingParty };
+        const as = { technician: { kind: 'technician_note', by: 'Technician' }, building_mgmt: { kind: 'email', by: 'Building management' }, owner: { kind: 'email', by: owner?.name || 'Owner' }, cleaning: { kind: 'partner_note', by: 'Cleaning partner' } }[t.waitingParty] || { kind: 'email', by: t.waitingParty };
         const at = clockNow() > e.now ? clockNow() : new Date(new Date(e.now).getTime() + 1000).toISOString();
         e.now = at;
-        await ingestSmart(e, { at, kind: as.kind, by: as.by, text, refs: { reservationResourceId: inc?.reservationIds?.[0], unitResourceId: inc?.unitIds?.[0] } });
+        // Recorded as that partner's message on this case; it completes the waiting task and does not open a new case.
+        e.signals.push({ id: e.id('SIG'), at, kind: as.kind, by: as.by, text, refs: {}, reservationId: inc?.reservationIds?.[0], unitId: inc?.unitIds?.[0], partnerReply: true });
+        inc?.signalIds.push(e.signals[e.signals.length - 1].id);
         await app.network.process();
         // Guest Communication tells every guest of this case what the partner's answer means for them.
-        if (live && inc) for (const rid of inc.reservationIds) {
+        // (Internal partners like the cleaning partner report to the team only; the guest is not messaged about it.)
+        if (live && inc && t.waitingParty !== 'cleaning') for (const rid of inc.reservationIds) {
           const r = world.reservationById.get(rid);
           const first = inc.signalIds.map((sid) => e.signals.find((x) => x.id === sid)).find((x) => x?.kind === 'guest_message');
           if (!r) continue;
@@ -337,6 +341,25 @@ const server = createServer(async (req, res) => {
     return send(res, e.status || 500, { error: e.status ? e.message : 'Something went wrong on the server' });
   }
 });
+
+/**
+ * Proactive check: a few seconds after the team console first opens (once per server start), the engine scans the data
+ * as it is now — locks, equipment, auto-replies, emails, bookings — and opens "caught early" cases before any guest writes.
+ * No guest message is needed; the scan only compares data that is already there. Facts already handled are skipped.
+ */
+function scheduleProactiveCheck() {
+  if (app.proactiveScheduled || app.status !== 'ready') return;
+  app.proactiveScheduled = true;
+  setTimeout(async () => {
+    await run(async () => {
+      const e = app.engine;
+      if (clockNow() > e.now) e.now = clockNow();
+      e.scan(e.now);
+      await app.network.process();
+    });
+    broadcast();
+  }, 4000);
+}
 
 /** A guest message from the app (guest login or agent "chat as guest"). Runs through the same pipeline. */
 async function chat(reservationId, text, image) {
