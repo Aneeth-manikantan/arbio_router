@@ -76,6 +76,16 @@ The app starts empty, so the team view only shows what you do as a guest. A step
 
 ---
 
+### Deploy (free, on Render)
+
+The app is one Node server with no packages, so it runs on Render's free plan as-is. The hackathon data pack is bundled in `data/`.
+
+1. On [render.com](https://render.com), choose **New → Blueprint** and pick this GitHub repo. Render reads `render.yaml`.
+2. Fill in the keys it asks for: `BEDROCK_LLM_MODEL_ID`, `AWS_BEARER_TOKEN_BEDROCK`, and optionally `TAVILY_KEY`, `GEMINI_KEY`, `GRADIUM_KEY`.
+3. Deploy. The app is then at `https://<service-name>.onrender.com` (`/guest` and `/team`).
+
+Good to know: the free plan sleeps after about 15 minutes without visitors (the first visit then takes about a minute), and a restart clears cases and learned lessons. Anyone with the link uses your API credits.
+
 ## Technology partners
 
 | Partner | What it does in our app |

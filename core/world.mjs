@@ -1,12 +1,15 @@
 // World loader: reads the Arbio data pack, resolves the city → property → building → unit
 // hierarchy (units inherit, own values win) and builds lookup indexes.
 // Zero dependencies — runs on plain Node 20.
-import { readFileSync } from 'node:fs';
+import { readFileSync, existsSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const here = dirname(fileURLToPath(import.meta.url));
-export const DEFAULT_DATA_DIR = process.env.DATA_DIR || join(here, '..', '..', 'arbio-bbh-2026', 'data');
+// Data pack: DATA_DIR if set; else the hackathon repo checked out next to this one; else the copy bundled in ./data (used when deployed).
+const SIBLING = join(here, '..', '..', 'arbio-bbh-2026', 'data');
+const BUNDLED = join(here, '..', 'data');
+export const DEFAULT_DATA_DIR = process.env.DATA_DIR || (existsSync(join(SIBLING, '_meta.json')) ? SIBLING : BUNDLED);
 
 const read = (dir, f) => JSON.parse(readFileSync(join(dir, f), 'utf8'));
 const groupBy = (arr, key) => {

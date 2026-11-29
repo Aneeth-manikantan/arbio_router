@@ -4,6 +4,7 @@
 
 const CASES = [
   // order matters: first match wins
+  ['emergency', /(there('?s| is) a|a big|a small|big|huge) fire|fire (in|on) (the|my|our)|on fire|burning|flames?|feuer|brennt|incendio|fuoco|incendie|smoke (in|coming|everywhere|from)|rauch in|gas (smell|leak)|smell(s)? (of )?gas|gasgeruch|burst pipe|flood(ing|ed)|wasserrohrbruch|überschwemm|sparks|stromschlag|electric shock|injur|ambulance|krankenwagen|unconscious|bewusstlos|break-?in|einbruch|someone broke in/i],
   ['general', /what('?s| is) the (wifi|wlan|internet)? ?(password|network)|wifi password|wlan passwort|password (again|for the wifi)|late arrival|arrive late|flight (is )?delayed|is (a )?late arrival fine|^(hi|hello|hola|ciao|hallo)?[!,. ]*(does|do|is there|has) (the|your)? ?(flat|apartment)? ?(have|has)? ?(a |an )?(washing machine|dryer|dishwasher|iron)/i],
   ['double_booking', /someone is living here|other people'?s things|jemand wohnt/i],
   ['pests', /bed ?bugs?|bites|wanzen|bugs at the seam|pest/i],

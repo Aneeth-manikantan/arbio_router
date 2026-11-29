@@ -89,7 +89,16 @@ function incidentSummary(i) {
     units: i.unitIds.map((u) => world.resolveUnit(u)?.name).filter(Boolean),
     tickets: { total: tickets.length, auto: tickets.filter((t) => t.resolution === 'auto').length, human: tickets.filter((t) => t.status === 'needs_human').length, open: tickets.filter((t) => ['open', 'waiting_external', 'blocked'].includes(t.status)).length },
     mergedInto: i.mergedInto || null,
+    // What the person resolving it needs first: the guest's latest words (and what Gemini saw), or what was spotted in the data.
+    guestSaid: guestSaid(i),
+    spotted: i.proactive ? (app.engine.history.find((h) => h.incidentId === i.id && h.change === 'proactive')?.reason || null) : null,
   };
+}
+
+function guestSaid(i) {
+  const sig = [...i.signalIds].reverse().map((id) => app.engine.signals.find((x) => x.id === id)).find((x) => x?.kind === 'guest_message');
+  if (!sig) return null;
+  return { who: guestOf(sig.reservationId)?.name || 'Guest', text: sig.shownText ?? sig.text, local: local(sig.at), photo: sig.photo?.reading ? { description: sig.photo.reading.description, severity: sig.photo.reading.severity, healthOrSafety: sig.photo.reading.healthOrSafety } : null };
 }
 
 function ticketView(t) {
@@ -147,7 +156,7 @@ function guestState(rid) {
   // Only messages sent in this app — the dataset's historical conversations are not shown.
   for (const s of e.signals.filter((s) => s.kind === 'guest_message' && s.reservationId === rid && s.fromApp)) msgs.push({ at: s.at, local: local(s.at), from: 'guest', text: s.shownText ?? s.text, photo: s.photo?.dataUrl || null });
   for (const s of e.signals.filter((s) => s.kind === 'guest_message' && s.reservationId === rid && !s.fromApp && !(conv?.messages || []).some((m) => m.body === s.text))) msgs.push({ at: s.at, local: local(s.at), from: 'guest', text: s.text });
-  for (const inc of e.incidents) for (const m of inc.guestMessages) if (m.reservationId === rid && m.status === 'sent_auto') msgs.push({ at: m.sentAt || m.at, local: local(m.sentAt || m.at), from: 'arbio', text: m.text, via: m.via || 'arbio' });
+  for (const inc of e.incidents) for (const m of inc.guestMessages) if (m.reservationId === rid && m.status === 'sent_auto') msgs.push({ at: m.sentAt || m.at, local: local(m.sentAt || m.at), from: 'arbio', text: m.text, via: m.key === 'human_reply' ? 'person' : m.via || 'arbio' });
   for (const m of msgs) m.ts = new Date(m.at).getTime();
   const startTs = e.chatStart?.[rid] ? new Date(e.chatStart[rid]).getTime() : 0;
   for (let i = msgs.length - 1; i >= 0; i--) if (msgs[i].ts < startTs) msgs.splice(i, 1);
@@ -158,7 +167,9 @@ function guestState(rid) {
     const open = e.ticketsOf(i).filter((t) => ['open', 'waiting_external', 'needs_human', 'blocked'].includes(t.status)).sort((a, b) => (a.dueAt < b.dueAt ? -1 : 1));
     const upcoming = open.find((t) => t.dueAt > e.now);
     const stage = i.status === 'closed' ? 'Resolved' : i.fixConfirmed ? 'Fixed — confirming with you' : open.some((t) => t.status === 'waiting_external') ? 'Waiting for a partner' : open.length ? 'In progress' : 'Handled';
-    return { id: i.id, label: CASE_LABEL(i.caseType), stage, nextUpdate: upcoming ? local(upcoming.dueAt).slice(11) : null, done: i.status === 'closed' };
+    // When this guest last wrote about it — the guest app shows only the request their latest message is about.
+    const lastAt = i.signalIds.map((id) => e.signals.find((x) => x.id === id)).filter((x) => x?.kind === 'guest_message' && x.reservationId === rid).map((x) => x.at).sort().pop() || i.openedAt;
+    return { id: i.id, label: CASE_LABEL(i.caseType), stage, nextUpdate: upcoming ? local(upcoming.dueAt).slice(11) : null, done: i.status === 'closed', lastAt };
   });
   return { guest: g, now: local(e.now), conversation, requests, mode: live ? 'live' : 'offline' };
 }
@@ -321,6 +332,19 @@ const server = createServer(async (req, res) => {
         }
         return { ok: true, party: t.waitingParty, status: e.tickets.find((x) => x.id === id)?.status };
 
+      });
+      broadcast();
+      return send(res, out.error ? 400 : 200, out);
+    }
+    // A person moves a task to another priority column in the human queue.
+    if (p.match(/^\/api\/tickets\/[^/]+\/priority$/) && req.method === 'POST') {
+      const id = p.split('/')[3];
+      if (!['urgent', 'high', 'medium', 'low'].includes(body.priority)) return send(res, 400, { error: 'Unknown priority' });
+      const out = await run(() => {
+        const t = app.engine.tickets.find((x) => x.id === id);
+        if (!t) return { error: 'Unknown task' };
+        if (t.priority !== body.priority) app.engine.setTicket(t, { priority: body.priority }, `Priority set to ${body.priority} by a person in the human queue`);
+        return { ok: true, priority: t.priority };
       });
       broadcast();
       return send(res, out.error ? 400 : 200, out);

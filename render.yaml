@@ -1,0 +1,27 @@
+# Render blueprint: one free web service running the Node server (no build step, no packages).
+# Keys are not stored here — Render asks for them when you create the service (sync: false).
+services:
+  - type: web
+    name: arbio-router
+    runtime: node
+    plan: free
+    buildCommand: echo "no build step"
+    startCommand: node server.mjs
+    healthCheckPath: /
+    envVars:
+      - key: NODE_VERSION
+        value: "20"
+      # Main LLM (AWS Bedrock)
+      - key: BEDROCK_LLM_MODEL_ID
+        sync: false
+      - key: AWS_BEARER_TOKEN_BEDROCK
+        sync: false
+      - key: Runtime_endpoint
+        value: https://bedrock-runtime.eu-central-1.amazonaws.com
+      # Technology partners (each optional)
+      - key: TAVILY_KEY
+        sync: false
+      - key: GEMINI_KEY
+        sync: false
+      - key: GRADIUM_KEY
+        sync: false

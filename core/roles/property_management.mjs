@@ -40,6 +40,15 @@ export const role = {
       return human('phone_call_external', `Call building management ${bm.name}${bm.emergency ? ` — ${bm.emergency}` : ''}. Ask for ETA and an emergency plan; log every call. No plan within 60 min → PM lead decides on spending or a move.`);
     },
 
+    /** Emergency: a person calls the guest right away; contacts are pre-filled so nobody has to look them up. */
+    emergency_response: (t, c) => {
+      const u = unitOf(c);
+      const r = c.world.reservationById.get(c.incident.originReservationId || c.incident.reservationIds[0]);
+      const bm = c.dir.buildingManagementFor(u.id);
+      const owner = c.dir.ownerFor(u.id);
+      return human('safety', `Call ${r?.guest.fullName || 'the guest'} now${r?.guest.phone ? ` (${r.guest.phone})` : ''}: make sure everyone is safe and 112 has been called. Then alert ${bm ? `building management ${bm.name}${bm.emergency ? ` — ${bm.emergency}` : ''}` : 'building management'} and ${owner ? `the owner ${owner.name || owner}` : 'the owner'}.`, ['Safety message with 112 already sent to the guest', `On call: ${c.dir.onCall(c.dir.pmTeamFor(u.id), u.id) || 'PM on duty'}`]);
+    },
+
     /** Physical jobs that need a person on site (battery swap, safety device, inspection). Pre-fills who is on call. */
     replace_lock_battery: (t, c) => {
       const u = unitOf(c);

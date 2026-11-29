@@ -53,7 +53,7 @@ export const scopeChip = (s) => `<span class="chip outline">${s === 'building' ?
 export const CASE_ICON = {
   heating_hot_water: 'ti-flame', access: 'ti-key', lock_battery: 'ti-battery-1', wifi: 'ti-wifi', health_hazard: 'ti-virus', pests: 'ti-bug',
   amenity_broken: 'ti-tool', cleaning_issue: 'ti-wash', noise: 'ti-volume', compensation: 'ti-coin-euro', stay_change: 'ti-calendar-event',
-  item_request: 'ti-package', parking: 'ti-parking', pet_request: 'ti-paw', smoke_detector: 'ti-alarm-smoke', double_booking: 'ti-copy',
+  item_request: 'ti-package', parking: 'ti-parking', pet_request: 'ti-paw', smoke_detector: 'ti-alarm-smoke', emergency: 'ti-flame', double_booking: 'ti-copy',
   door_code_change: 'ti-lock-password', general: 'ti-message-circle',
 };
 export const caseIcon = (t) => `<i class="ti ${CASE_ICON[t] || 'ti-circle-dot'}"></i>`;
@@ -89,3 +89,6 @@ function fragment(el, markup) {
 export function render(el, markup) { if (el) el.replaceChildren(fragment(el, markup)); }
 /** Append sanitized markup at the end of the element. */
 export function append(el, markup) { if (el) el.append(fragment(el, markup)); }
+
+/** A small "?" that shows an explanation when hovered or clicked (keeps page descriptions out of the way). */
+export const help = (text) => `<span class="m-help page-help" tabindex="0" data-tip="${esc(text)}">?</span>`;

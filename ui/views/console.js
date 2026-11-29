@@ -26,6 +26,7 @@ function scoped(s) {
   return { all: false, incidents: s.incidents.filter((i) => caseIds.has(i.id)), tickets, bus, caseIds, nodes };
 }
 
+let feedOpen = false; // the live-feed panel on the right
 const seen = { tickets: new Set(), bus: 0, actions: {}, human: new Set(), init: false, feed: new Set() };
 
 function graphSvg(nodes) {
@@ -46,7 +47,13 @@ function graphSvg(nodes) {
       <text class="g-title" x="${w / 2}" y="${h > 50 ? 24 : 21}" text-anchor="middle">${esc(title)}</text>
       <text class="g-sub" id="gs-${id}" x="${w / 2}" y="${h > 50 ? 43 : 37}" text-anchor="middle">${sub}</text></g>`;
   };
+  // Background zones: the automated team nodes, and a grey column for the people outside Arbio (technician, building management, owner).
+  const zones = `<g class="g-zones">
+    <rect class="g-zone team" x="236" y="8" width="446" height="456" rx="16"/><text class="g-zone-l" x="252" y="28">Arbio team nodes · automated</text>
+    <rect class="g-zone people" x="722" y="8" width="174" height="456" rx="16"/><text class="g-zone-l people" x="809" y="26" text-anchor="middle">People · outside Arbio</text>
+  </g>`;
   return `<svg class="graph" viewBox="0 0 900 470" role="img" aria-label="Team-node network">
+    ${zones}
     <g>${engineLines}${lines.join('')}</g>
     ${box('engine', 'Rulebook', 'signals → tickets', 'engine')}
     ${Object.keys(POS).filter((id) => id !== 'engine').map((id) => box(id, SHORT[id], '', PARTIES.has(id) ? 'external' : '')).join('')}
@@ -157,41 +164,55 @@ export function renderConsole(el) {
     render(el, `
       <div id="c-banner"></div>
       <div class="metrics" id="c-metrics"></div>
-      <div class="grid-console">
+      <div class="console-main${feedOpen ? ' feed-open' : ''}" id="c-main">
         <div class="card">
-          <div class="card-h"><h2>Team network</h2><span class="faint" style="font-size:12.5px" id="c-scope"></span></div>
+          <div class="card-h"><h2>Team network<span class="m-help page-help" tabindex="0" id="c-scope" data-tip="">?</span></h2>
+            <button class="btn sm feed-btn${feedOpen ? ' on' : ''}" id="c-feed-btn" type="button"><span class="live-dot"></span>Live feed</button></div>
           <div class="graph-wrap" id="c-graph">${graphSvg(s.nodes)}</div>
           <div class="legend"><span><i class="dot" style="background:var(--text)"></i>new ticket from the rulebook</span><span><i class="dot" style="background:var(--accent)"></i>handoff between teams</span><span><i class="dot" style="background:#e0a100"></i>needs a person</span><span><i class="dot" style="background:var(--wait)"></i>waiting on a partner</span></div>
         </div>
-        <div class="card">
-          <div class="card-h"><h2>Live feed</h2><span class="faint" style="font-size:12.5px">what happened and why</span></div>
+        <aside class="card feed-panel" id="c-feed-panel">
+          <div class="card-h"><h2><span class="live-dot"></span>Live feed</h2><span class="faint" style="font-size:12.5px">what happened and why</span>
+            <button class="q-close" id="c-feed-close" type="button" aria-label="Close the live feed"><i class="ti ti-x"></i></button></div>
           <div class="feed" id="c-feed"></div>
-        </div>
-      </div>
-      <div class="card" style="margin-top:16px"><div class="card-h"><h2>Caught before the guest noticed</h2></div><div class="card-b" id="c-proactive"></div></div>`);
+        </aside>
+      </div>`);
     $('#c-graph', el).onclick = (e) => { const g = e.target.closest('.g-node'); if (g && g.dataset.id !== 'engine') nav(`#/queue/${g.dataset.id}`); };
+    const toggleFeed = (open) => { feedOpen = open; $('#c-main', el).classList.toggle('feed-open', open); $('#c-feed-btn', el).classList.toggle('on', open); };
+    $('#c-feed-btn', el).onclick = () => toggleFeed(!feedOpen);
+    $('#c-feed-close', el).onclick = () => toggleFeed(false);
     $('#c-feed', el).onclick = (e) => { const it = e.target.closest('.feed-item'); if (it?.dataset.inc) nav(`#/cases/${it.dataset.inc}`); };
-    $('#c-proactive', el).onclick = (e) => { const it = e.target.closest('[data-inc]'); if (it) nav(`#/cases/${it.dataset.inc}`); };
   }
-  $('#c-scope', el).textContent = sc.all ? 'live · click a team to see its work' : `live · only the flow of ${s.teams[store.team] || store.team}'s cases`;
+  $('#c-scope', el).dataset.tip = sc.all
+    ? 'Each box is an Arbio team (a node). Dots show work moving live: black = a new task from the rulebook, blue = a handoff between teams. The grey column is people outside Arbio the network waits for. Click a team to see its tasks that need a person.'
+    : `Showing only the flow of ${s.teams[store.team] || store.team}'s cases; other teams are faded. Pick All teams in the top bar to see everything.`;
   render($('#c-banner', el), s.status === 'booting' ? '<div class="banner"><span class="spin"></span>Starting…</div>' : s.bootError ? `<div class="banner">Started with a warning: ${esc(s.bootError)}</div>` : '');
-  render($('#c-metrics', el), `
-    <div class="metric"><div class="k"><i class="ti ti-bolt"></i>Solved automatically</div><div class="v">${Math.round((m.autoRate || 0) * 100)}%</div><div class="s">${m.ticketsAuto || 0} of ${(m.ticketsAuto || 0) + (m.ticketsHuman || 0)} team tasks</div></div>
-    <div class="metric"><div class="k"><i class="ti ti-clock-check"></i>Team time saved</div><div class="v">${duration((m.ticketsAuto || 0) * (s.timeSaved?.minutesPerAutoTask || 8))}</div><div class="s">≈ ${s.timeSaved?.minutesPerAutoTask || 8} min per automatic task</div></div>
-    <div class="metric"><div class="k"><i class="ti ti-stack-2"></i>Open cases</div><div class="v">${m.incidentsOpen || 0}</div><div class="s">${m.incidentsClosed || 0} closed</div></div>
-    <div class="metric"><div class="k"><i class="ti ti-user"></i>Needs a person</div><div class="v">${humanTotal}</div><div class="s">each with a reason</div></div>
-    <div class="metric"><div class="k"><i class="ti ti-hourglass"></i>Waiting on partners</div><div class="v">${m.ticketsWaitingExternal || 0}</div><div class="s">technician · owner · building</div></div>
-    <div class="metric"><div class="k"><i class="ti ti-arrows-exchange"></i>Team handoffs</div><div class="v">${m.handoffs || 0}</div><div class="s">along the network</div></div>`);
+  // Tiles are built once; live updates only change the numbers inside, so an open "?" explanation stays put.
+  const metricsHtml = `
+    <div class="metric m-auto"><div class="k"><i class="ti ti-bolt"></i>Solved automatically<span class="m-help" tabindex="0" data-tip="Share of team tasks the network finished on its own, without a person. Counted over tasks that are already done.">?</span></div><div class="v">${Math.round((m.autoRate || 0) * 100)}%</div><div class="s">${m.ticketsAuto || 0} of ${(m.ticketsAuto || 0) + (m.ticketsHuman || 0)} team tasks</div></div>
+    <div class="metric m-time"><div class="k"><i class="ti ti-clock-check"></i>Team time saved<span class="m-help" tabindex="0" data-tip="Estimated team time saved: automatic tasks × the minutes a person would spend on each one (placeholder value, to confirm with Arbio).">?</span></div><div class="v">${duration((m.ticketsAuto || 0) * (s.timeSaved?.minutesPerAutoTask || 8))}</div><div class="s">≈ ${s.timeSaved?.minutesPerAutoTask || 8} min per automatic task</div></div>
+    <div class="metric m-open"><div class="k"><i class="ti ti-stack-2"></i>Open cases<span class="m-help" tabindex="0" data-tip="Cases still being worked on. One case is one guest problem (or one building problem), possibly with tasks for several teams.">?</span></div><div class="v">${m.incidentsOpen || 0}</div><div class="s">${m.incidentsClosed || 0} closed</div></div>
+    <div class="metric m-human"><div class="k"><i class="ti ti-user"></i>Needs a person<span class="m-help" tabindex="0" data-tip="Tasks waiting for a person right now — each has a stated reason (a visit, an owner decision, money above a limit, no answer in the data…).">?</span></div><div class="v">${humanTotal}</div><div class="s">each with a reason</div></div>
+    <div class="metric m-wait"><div class="k"><i class="ti ti-hourglass"></i>Waiting on partners<span class="m-help" tabindex="0" data-tip="Tasks waiting for someone outside Arbio to answer: a technician, the building management or the owner.">?</span></div><div class="v">${m.ticketsWaitingExternal || 0}</div><div class="s">technician · owner · building</div></div>
+    <div class="metric m-hand"><div class="k"><i class="ti ti-arrows-exchange"></i>Team handoffs<span class="m-help" tabindex="0" data-tip="How often one team handed work to another team along the network, without a person routing it.">?</span></div><div class="v">${m.handoffs || 0}</div><div class="s">along the network</div></div>`;
+  const box = $('#c-metrics', el);
+  if (!box.querySelector('.metric')) render(box, metricsHtml);
+  else {
+    const tmp = document.createElement('div');
+    render(tmp, metricsHtml);
+    const olds = box.querySelectorAll('.metric');
+    tmp.querySelectorAll('.metric').forEach((n, k) => {
+      for (const part of ['.v', '.s']) {
+        const o = olds[k]?.querySelector(part), fresh = n.querySelector(part);
+        if (o && fresh && o.textContent !== fresh.textContent) o.textContent = fresh.textContent;
+      }
+    });
+  }
   updateGraph(s, sc);
   const feed = [...s.feed].reverse().filter((h) => !/^(cleaning_finished|recheck|guide_checked)$/.test(h.change) && (sc.all || ownEvent(h, s))).slice(0, 70);
   render($('#c-feed', el), feed.length ? feed.map((h) => feedItem(h, s)).join('') : `<div class="empty" style="padding:30px">${sc.all ? 'Waiting for guests. Sign in as a guest in another window and send a message.' : 'Nothing for this team yet.'}</div>`);
   seen.feedInit = true;
   setTimeout(() => document.querySelectorAll('.feed-item.new').forEach((x) => x.classList.remove('new')), 1600);
-  const pro = sc.incidents.filter((i) => i.proactive);
-  render($('#c-proactive', el), pro.length
-    ? `<div style="display:flex;flex-wrap:wrap;gap:8px">${pro.map((i) => `<button class="btn sm" data-inc="${i.id}">${prioDot(i.priority)}${caseIcon(i.caseType)}${esc(i.label)}<span class="faint">· ${esc((i.units[0] || '').replace(/^\w+ /, ''))}</span></button>`).join('')}</div>
-       ${s.alerts.map((a) => `<div class="fact" style="margin-top:10px"><b>${a.kind === 'knowledge_outdated' ? 'Outdated knowledge' : 'Contradiction'}:</b> ${esc(a.text)}</div>`).join('')}`
-    : '<span class="muted">Nothing yet.</span>');
 }
 
 /** The same metrics as the network-wide ones, counted over one team's cases. */

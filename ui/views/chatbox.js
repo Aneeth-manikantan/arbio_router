@@ -26,11 +26,43 @@ export function chatLayout() {
         <button class="btn icon" type="button" id="ch-mic" title="Speak your message" aria-label="Record a voice message"><i class="ti ti-microphone"></i></button>
         <textarea class="textarea" id="ch-text" rows="1"></textarea>
         <button class="btn primary" type="submit" id="ch-send"><i class="ti ti-send"></i>Send</button></form></div>
-    <div class="card"><div class="card-h"><h2>Requests</h2><span class="faint" id="ch-now" style="font-size:12.5px"></span></div><div class="card-b" id="ch-req"></div></div>
+    <div class="card"><div class="card-h"><h2>Your request</h2><span class="faint" id="ch-now" style="font-size:12.5px"></span></div><div class="card-b" id="ch-req"></div></div>
   </div>`;
 }
 
 let lastKey = null;
+let myInitials = '';
+const initialsOf = (name = '') => (myInitials = name.split(/\s+/).map((x) => x[0]).slice(0, 2).join('').toUpperCase());
+
+/** The icon next to a message: the guest's initials, the Arbio assistant (bot) or an Arbio team member (person). */
+function avatar(m, me = myInitials) {
+  if (m.from === 'guest') return `<span class="av guest" title="You">${esc(me || '?')}</span>`;
+  return m.via === 'person' ? '<span class="av person" title="Arbio team member"><i class="ti ti-user"></i></span>' : '<span class="av bot" title="Arbio assistant"><i class="ti ti-robot"></i></span>';
+}
+
+/** A request as a line with four milestones: received → understood → being handled → resolved. */
+function milestones(r) {
+  // A vertical (portrait) progress line: received → understood → being handled → resolved, filling downwards.
+  const at = r.done || r.stage === 'Handled' ? 4 : r.stage.startsWith('Fixed') ? 3.5 : 3;
+  const handling = r.done ? 'Done' : r.stage.startsWith('Fixed') ? 'Fixed — please confirm it works' : r.stage === 'Waiting for a partner' ? `Waiting for a partner${r.nextUpdate ? ` · update by ${r.nextUpdate}` : ''}` : `Our team is on it${r.nextUpdate ? ` · update by ${r.nextUpdate}` : ''}`;
+  const steps = [
+    { t: 'Received', d: 'We have your message' },
+    { t: 'Understood', d: r.label },
+    { t: 'Being handled', d: handling },
+    { t: 'Resolved', d: r.done ? 'All done' : 'We let you know when it is fixed' },
+  ];
+  const fill = r.done ? 100 : Math.min(100, ((at - 1) / 3) * 100);
+  return `<div class="msv${r.done ? ' done' : ''}">
+    <div class="msv-h"><span class="msv-t">${esc(r.label)}</span><span class="msv-badge">${r.done ? '<i class="ti ti-check"></i>Resolved' : '<span class="live-dot"></span>In progress'}</span></div>
+    <ol class="msv-list" style="--fill:${fill}%">
+      ${steps.map((s, k) => {
+        const state = r.done || k + 1 < at ? 'reached' : Math.ceil(at) === k + 1 ? 'now' : 'todo';
+        return `<li class="msv-step ${state}" style="--i:${k}"><span class="msv-dot">${state === 'reached' ? '<i class="ti ti-check"></i>' : ''}</span>
+          <div class="msv-body"><b>${s.t}</b><span>${esc(s.d)}</span></div></li>`;
+      }).join('')}
+    </ol></div>`;
+}
+
 let lastCount = 0;
 export function renderConversation(root, st, { sending = false, showVia = true } = {}) {
   const log = $('#ch-log', root);
@@ -39,15 +71,21 @@ export function renderConversation(root, st, { sending = false, showVia = true }
   const prev = key === lastKey ? lastCount : st.conversation.length;
   lastKey = key; lastCount = st.conversation.length;
   const atBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 80;
-  render(log, st.conversation.map((m, i) => `<div class="bubble ${m.from}${i >= prev ? ' new' : ''}">${m.photo ? `<img class="bubble-photo" src="${esc(m.photo)}" alt="Photo from the guest" />` : ''}${esc(m.text)}${m.from === 'arbio' ? `<button class="speak" data-say="${i}" title="Read aloud" aria-label="Read aloud"><i class="ti ti-volume"></i></button>` : ''}<div class="meta">${esc(m.local?.slice(5) || '')}${showVia && m.from === 'arbio' && m.via && !['automation', 'auto_reply', 'staff', 'arbio'].includes(m.via) ? ` · ${esc(String(m.via).replace('learned:', 'learned answer '))}` : ''}</div></div>`).join('') + (sending ? '<div class="typing"><span></span><span></span><span></span></div>' : ''));
+  const me = initialsOf(st.guest?.name);
+  render(log, st.conversation.map((m, i) => `<div class="msg ${m.from}${i >= prev ? ' new' : ''}">${avatar(m, me)}<div class="bubble ${m.from}">${m.from === 'arbio' ? `<div class="who">${m.via === 'person' ? 'Arbio team' : 'Arbio assistant'}</div>` : ''}${m.photo ? `<img class="bubble-photo" src="${esc(m.photo)}" alt="Photo from the guest" />` : ''}${esc(m.text)}${m.from === 'arbio' ? `<button class="speak" data-say="${i}" title="Read aloud" aria-label="Read aloud"><i class="ti ti-volume"></i></button>` : ''}<div class="meta">${esc(m.local?.slice(5) || '')}${showVia && m.from === 'arbio' && m.via && !['automation', 'auto_reply', 'staff', 'arbio', 'person'].includes(m.via) ? ` · ${esc(String(m.via).replace('learned:', 'learned answer '))}` : ''}</div></div></div>`).join('') + (sending ? '<div class="typing"><span></span><span></span><span></span></div>' : ''));
   if (atBottom || sending) log.scrollTop = log.scrollHeight;
   log.onclick = (e) => { const b = e.target.closest('[data-say]'); if (b) say(st.conversation[+b.dataset.say]?.text, b); };
   lang = st.guest?.language || 'en';
-  $('#ch-text', root).placeholder = LANG_HINT[lang] || LANG_HINT.en;
+  $('#ch-text', root).placeholder = LANG_HINT.en; // always English by default; guests can still write in any language
   $('#ch-now', root).textContent = '';
-  render($('#ch-req', root), st.requests.length
-    ? st.requests.map((r) => `<div class="req"><div class="ic ${r.done ? 'done' : ''}"><i class="ti ${r.done ? 'ti-check' : 'ti-loader-2'}"></i></div><div><div style="font-weight:500">${esc(r.label)}</div><div class="muted" style="font-size:12.5px">${esc(r.stage)}${r.nextUpdate && !r.done ? ` · next update by ${esc(r.nextUpdate)}` : ''}</div></div></div>`).join('')
-    : '<div class="muted" style="font-size:13px">No open requests. Ask anything about your stay.</div>');
+  // Only the request the guest's latest message is about; earlier ones are cleared from the panel.
+  const active = [...st.requests].sort((a, b) => (a.lastAt < b.lastAt ? 1 : -1))[0];
+  // Redraw only when the request changed, so the progress animation doesn't replay on every live update.
+  const reqHtml = active
+    ? milestones(active)
+    : '<div class="req-empty"><i class="ti ti-message-circle-2"></i>No requests yet. Ask anything about your stay.</div>';
+  const reqBox = $('#ch-req', root);
+  if (reqBox.dataset.k !== reqHtml) { reqBox.dataset.k = reqHtml; render(reqBox, reqHtml); }
 }
 
 export function bindComposer(root, { send, onState }) {
@@ -102,7 +140,10 @@ export function bindComposer(root, { send, onState }) {
     const btn = $('#ch-send', root);
     btn.disabled = true;
     const log = $('#ch-log', root);
-    append(log, `<div class="bubble guest">${img ? `<img class="bubble-photo" src="${esc(img)}" alt="" />` : ''}${esc(text)}</div><div class="bubble arbio pending">${esc(ACK[typedLanguage(text)] || ACK.en)}<div class="typing inline"><span></span><span></span><span></span></div></div>`);
+    // The old progress line goes away at once; the new one appears with the reply.
+    $('#ch-req', root).dataset.k = '';
+    render($('#ch-req', root), '<div class="req-empty"><i class="ti ti-loader-2"></i>Looking into your message…</div>');
+    append(log, `<div class="msg guest">${avatar({ from: 'guest' }, myInitials)}<div class="bubble guest">${img ? `<img class="bubble-photo" src="${esc(img)}" alt="" />` : ''}${esc(text)}</div></div><div class="msg arbio">${avatar({ from: 'arbio' })}<div class="bubble arbio pending"><div class="who">Arbio assistant</div>${esc(ACK[typedLanguage(text)] || ACK.en)}<div class="typing inline"><span></span><span></span><span></span></div></div></div>`);
     log.scrollTop = log.scrollHeight;
     try { onState(await send(text, img)); } catch (x) { toast(x.message); }
     btn.disabled = false;

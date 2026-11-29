@@ -16,16 +16,20 @@ function statusUpdate(c, reservationId) {
     const ts = c.engine.ticketsOf(i).filter((t) => ['open', 'needs_human', 'blocked', 'waiting_external'].includes(t.status) && t.skillKey !== 'answer_guest' && !t.key.startsWith('answer_guest'));
     if (!ts.length) continue;
     const next = [...ts].sort((a, b) => new Date(a.dueAt) - new Date(b.dueAt))[0];
-    lines.push(`${i.caseType.replace(/_/g, ' ')}: ${next.title.toLowerCase()} (next update by ${local(next.dueAt).slice(11)})`);
+    // Guest-facing: the kind of request and when they hear back — never internal task titles.
+    lines.push(`your ${i.caseType.replace(/_/g, ' ')} request is being handled, next update by ${local(next.dueAt).slice(11)}`);
     for (const t of ts) if (t.priority !== 'urgent') { c.engine.setTicket(t, { priority: t.priority === 'high' ? 'urgent' : 'high', dueAt: c.engine.dueAt(t.priority === 'high' ? 'urgent' : 'high', c.now) }, 'Guest is chasing — priority raised'); actions.push(`Raised "${t.title}"`); }
   }
   if (!lines.length) return null;
-  return { text: `Sorry for the wait — here is where we are: ${lines.join(' · ')}. I'll write again as soon as anything changes.`, actions };
+  return { text: `Here is where we are: ${lines.join('; ')}. We'll write again as soon as anything changes.`, actions };
 }
 
 export const role = {
   id: 'guest_comm',
   skills: {
+    /** Emergency: the safety message goes out immediately (call 112, get out, we are calling you). */
+    emergency_guidance: async (t, c) => done(await deliver(c), 'Safety message sent immediately'),
+
     /** First-line support: answer from the flat's data; if not answerable, give a status update; else hand to a person. */
     answer_guest: async (t, c) => {
       const sig = lastGuestSignal(c);

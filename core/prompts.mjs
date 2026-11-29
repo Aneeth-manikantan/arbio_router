@@ -3,7 +3,7 @@
 // The engine never lets the LLM decide escalation: the LLM reads language, the rulebook decides.
 
 const CASE_TYPES = [
-  'heating_hot_water', 'access', 'lock_battery', 'wifi', 'health_hazard', 'pests', 'amenity_broken',
+  'emergency', 'heating_hot_water', 'access', 'lock_battery', 'wifi', 'health_hazard', 'pests', 'amenity_broken',
   'cleaning_issue', 'noise', 'compensation', 'stay_change', 'item_request', 'parking', 'pet_request',
   'smoke_detector', 'double_booking', 'door_code_change', 'general',
 ];
@@ -27,6 +27,8 @@ How to choose caseType (the operational problem behind the words, never the emot
 - heating_hot_water: no heating, no hot water, cold radiators, boiler error codes.
 - access: the guest is trying to get into the building or flat right now and cannot (codes, keypads, keys, locks failing).
   A question about how check-in works, how to get in, or whether a late arrival is fine is general, not access.
+- emergency: someone may be in danger right now — fire, smoke in the flat, a gas smell, flooding or a burst pipe, sparks or
+  burning smell from electrics, someone injured or unwell, a break-in or a threat. Always the main caseType when present.
 - wifi: internet or wifi not working (a question about the password alone is general).
 - health_hazard: mould, damp, anything in the flat that affects health.
 - pests: insects or animals that should not be in the flat.
@@ -45,6 +47,8 @@ Rules that always apply:
 - A question about whether something exists or how it works is general, even if the item happens to be broken.
 - A guest whose booking is already completed can no longer get a repair: label it compensation.
 - If the message contains several different problems, put the most urgent one in caseType and every other one in otherCases.
+  Only problems the guest actually reports count: an object mentioned as a place or as context ("mould behind the washing
+  machine", "the cot next to the heater") is not a problem with that object. When in doubt, leave otherCases empty.
   Never merge two different problems into one label, and never invent an extra problem.
 - isUpdateToOpenCase is true only if the signal is about one of the open cases listed in the context.
 - Messages can be in any language. Detect it, and quote the evidence in the original language.

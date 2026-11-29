@@ -25,36 +25,25 @@ export async function renderLogin(root, onLogin) {
     <div class="lp-bg" aria-hidden="true"><span class="blob b1"></span><span class="blob b2"></span><span class="blob b3"></span><span class="grid"></span></div>
     <header class="lp-bar">
       <div class="brand"><div class="brand-mark"><i class="ti ti-route"></i></div>Arbio Router</div>
-      <div class="spacer"></div>
-      <div class="lp-switch" role="tablist" aria-label="Sign in as">
-        <button role="tab" data-m="guest"><i class="ti ti-luggage"></i>Guest</button>
-        <button role="tab" data-m="agent"><i class="ti ti-shield-check"></i>Arbio team</button>
-      </div>
     </header>
     <main class="lp-main">
       <section class="lp-hero">
-        <span class="lp-eyebrow"><span class="live"></span>Big Berlin Hack · Arbio track</span>
         <h1>Guests ask.<br/><span class="grad">Teams solve it.</span></h1>
-        <p class="lp-lead">Every Arbio team is a node. A guest's message is understood, routed and solved across the teams automatically. A person steps in only when it truly needs one.</p>
+        <p class="lp-lead">Every Arbio team is a node. Guest messages are routed and solved across the teams — a person steps in only when needed.</p>
         <div class="lp-stage">
           ${heroGraph}
           <div class="lp-float f1"><span class="who">Guest · 23:48</span>The door code doesn't work, we're outside</div>
           <div class="lp-float f2"><i class="ti ti-bolt"></i><span><b>Solved in 9 s</b><br/>backup key box sent</span></div>
         </div>
-        <div class="lp-stats">
-          <div><b>88%</b><span>solved without a person</span></div>
-          <div><b>6</b><span>teams as nodes</span></div>
-          <div><b>5+</b><span>guest languages</span></div>
-        </div>
-        <div class="lp-points">
-          <div><i class="ti ti-bolt"></i><span>Most requests solved without a person</span></div>
-          <div><i class="ti ti-language"></i><span>Replies in the guest's own language</span></div>
-          <div><i class="ti ti-school"></i><span>Learns from every case a person resolves</span></div>
-        </div>
       </section>
-      <section class="lp-card card" id="lp-card"></section>
+      <section class="lp-card card">
+        <div class="lp-switch" role="tablist" aria-label="Sign in as">
+          <button role="tab" data-m="guest"><i class="ti ti-luggage"></i>Guest</button>
+          <button role="tab" data-m="agent"><i class="ti ti-shield-check"></i>Arbio team</button>
+        </div>
+        <div id="lp-card"></div>
+      </section>
     </main>
-    <p class="note">Demo sign-in for the hackathon. No real accounts or passwords.</p>
   </div>`);
 
   const paint = () => {
@@ -62,14 +51,13 @@ export async function renderLogin(root, onLogin) {
     const card = $('#lp-card');
     if (mode === 'guest') {
       render(card, `
-        <div class="lp-card-h"><div class="ic"><i class="ti ti-luggage"></i></div><div><h2>Your stay</h2><p class="muted">Chat with Arbio and follow your requests.</p></div></div>
         <form id="guest-form">
           <div class="field"><label class="label" for="booking">Booking number</label><input class="input" id="booking" placeholder="5147351108" autocomplete="off" /></div>
           <div class="field"><label class="label" for="last">Last name</label><input class="input" id="last" placeholder="Zielińska" autocomplete="off" /></div>
           <button class="btn primary lp-submit" type="submit">Open my stay<i class="ti ti-arrow-right"></i></button>
           <div class="error" id="guest-err" hidden></div>
         </form>
-        <div class="lp-demo"><span class="label">Try a demo guest <span class="faint">(sends their question)</span></span>
+        <div class="lp-demo"><span class="label">Or try a demo guest</span>
           <div class="demo-guests">${guests.map((g) => `<button type="button" data-b="${esc(g.booking)}" data-l="${esc(g.lastName)}" data-q="${esc(g.question || '')}" title="${esc(g.question || g.situationTitle)}">${esc(g.name)}<span>${esc(g.situation)}</span></button>`).join('')}</div>
         </div>`);
       card.querySelector('.demo-guests').onclick = (e) => {
@@ -90,7 +78,6 @@ export async function renderLogin(root, onLogin) {
       };
     } else {
       render(card, `
-        <div class="lp-card-h"><div class="ic dark"><i class="ti ti-shield-check"></i></div><div><h2>Arbio team</h2><p class="muted">Supervise the network, resolve what needs a person, approve what it learned.</p></div></div>
         <form id="agent-form">
           <div class="field"><label class="label" for="email">Email</label><input class="input" id="email" value="supervisor@arbio.demo" /></div>
           <div class="field"><label class="label" for="pw">Password</label><input class="input" id="pw" type="password" value="demo" /></div>
@@ -102,10 +89,7 @@ export async function renderLogin(root, onLogin) {
               <option value="finops">FinOps</option><option value="cleaning">Cleaning partner</option>
             </select></div>
           <button class="btn accent lp-submit" type="submit">Sign in<i class="ti ti-arrow-right"></i></button>
-        </form>
-        <div class="lp-demo"><span class="label">What you'll see</span>
-          <div class="lp-list"><div><i class="ti ti-topology-star-3"></i>Live team network as guests write in</div><div><i class="ti ti-user-check"></i>Only the tasks that need a person, with a brief</div><div><i class="ti ti-school"></i>Lessons the network learned, to approve</div></div>
-        </div>`);
+        </form>`);
       $('#agent-form').onsubmit = async (e) => {
         e.preventDefault();
         onLogin(await api('login', { role: 'agent', email: $('#email').value, name: 'Arbio supervisor', team: $('#team').value }));

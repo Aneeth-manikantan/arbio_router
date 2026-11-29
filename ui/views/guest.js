@@ -15,8 +15,12 @@ export async function renderGuest(root, { refreshOnly = false } = {}) {
       <header class="topbar"><div class="brand"><div class="brand-mark"><i class="ti ti-home-heart"></i></div>Arbio</div><div class="spacer"></div>
         <div class="user"><div class="avatar">${esc(initials(g.name))}</div><span style="font-size:13px">${esc(g.name)}</span><button class="btn ghost sm" id="logout"><i class="ti ti-logout"></i></button></div></header>
       <main class="page" style="max-width:1100px">
-        <div class="guest-head"><div style="width:46px;height:46px;border-radius:14px;background:var(--accent-bg);color:var(--accent);display:grid;place-items:center;font-size:22px"><i class="ti ti-building-cottage"></i></div>
-          <div><h1>Hi ${esc(g.firstName)}</h1><div class="muted">${esc(g.unit)} · ${esc(fmt(g.arrival))} → ${esc(fmt(g.departure))} · booking ${esc(g.booking)}</div></div></div>
+        <div class="guest-head"><div class="g-avatar" aria-hidden="true">${esc(initials(g.name))}<span class="g-online"></span></div>
+          <div><h1>Hi ${esc(g.firstName)}</h1><div class="g-facts">
+            <span class="g-fact"><i class="ti ti-home"></i>${esc(g.unit)}</span>
+            <span class="g-fact"><i class="ti ti-calendar"></i>${esc(fmt(g.arrival))} <i class="ti ti-arrow-right g-arrow"></i> ${esc(fmt(g.departure))}<span class="g-nights">${nights(g.arrival, g.departure)} night${nights(g.arrival, g.departure) === 1 ? '' : 's'}</span></span>
+            <span class="g-fact"><i class="ti ti-ticket"></i>Booking <b>${esc(g.booking)}</b></span>
+          </div></div></div>
         ${chatLayout()}
       </main>`);
     $('#logout').onclick = async () => { await api('logout', {}); start(); };
@@ -31,4 +35,5 @@ export async function renderGuest(root, { refreshOnly = false } = {}) {
   renderConversation(root, st, { showVia: false });
 }
 
+const nights = (a, b) => Math.max(1, Math.round((new Date(b) - new Date(a)) / 86400000));
 const fmt = (d) => new Date(d + 'T12:00:00').toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' });

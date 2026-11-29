@@ -18,6 +18,29 @@
   },
   "rules": [
     {
+      "id": "R-EMERGENCY",
+      "case": "emergency",
+      "when": {},
+      "because": "Someone may be in danger (fire, gas, flooding, injury, break-in) — safety first: emergency services, then a person calls the guest",
+      "then": {
+        "scope": "unit",
+        "priority": "urgent",
+        "tickets": [
+          {
+            "key": "emergency_guidance",
+            "team": "guest_comm",
+            "title": "Tell the guest at once to call 112 and get to safety"
+          },
+          {
+            "key": "emergency_response",
+            "team": "pm",
+            "title": "Call the guest now, then alert building management and the owner"
+          }
+        ],
+        "guestMessage": "emergency"
+      }
+    },
+    {
       "id": "R-GENERAL",
       "case": "general",
       "when": {},
@@ -949,6 +972,7 @@
     "house_rules_warning": "Hi {firstName}, we received a complaint about noise from your flat. The building has quiet hours ({quietHours}) and a guest limit of {maxGuests}. Please respect both — otherwise we have to end the stay.",
     "smoke_detector": "Hi {firstName}, sorry about the beeping: the smoke detector has reached the end of its life. You may twist it off the ceiling mount to stop it. We replace it today and put the new one back up.",
     "pet_declined": "Hi {firstName}, unfortunately pets are not allowed in {propertyName} (house rule and lease). You can cancel free of charge, or we look for a pet-friendly flat for you.",
-    "compensation_ack": "Hi {firstName}, you're right, and we are sorry it took this long. The team that decides compensation has your case and you will hear from us today."
+    "compensation_ack": "Hi {firstName}, you're right, and we are sorry it took this long. The team that decides compensation has your case and you will hear from us today.",
+    "emergency": "{firstName}, please call the emergency number 112 now and leave the flat if it is not safe to stay. Close the door behind you and do not use the lift. Our team is calling you right now."
   }
 }

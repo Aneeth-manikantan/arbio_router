@@ -4,7 +4,6 @@ import { renderLogin } from './views/login.js';
 import { renderConsole } from './views/console.js';
 import { renderCases } from './views/cases.js';
 import { renderQueue } from './views/queue.js';
-import { renderChat } from './views/chat.js';
 import { renderLearned } from './views/learned.js';
 import { renderGuest } from './views/guest.js';
 
@@ -15,10 +14,9 @@ const TABS = [
   { id: 'console', label: 'Console', icon: 'ti-topology-star-3' },
   { id: 'cases', label: 'Cases', icon: 'ti-stack-2' },
   { id: 'queue', label: 'Human queue', icon: 'ti-user-check' },
-  { id: 'chat', label: 'Guest chat', icon: 'ti-messages' },
   { id: 'learned', label: 'Learned', icon: 'ti-school' },
 ];
-const VIEWS = { console: renderConsole, cases: renderCases, queue: renderQueue, chat: renderChat, learned: renderLearned };
+const VIEWS = { console: renderConsole, cases: renderCases, queue: renderQueue, learned: renderLearned };
 
 // Team views live under /team: /team (console), /team/cases/INC-0002, /team/queue/pm … — no hash in the URL.
 export function route() {
