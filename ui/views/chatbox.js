@@ -4,6 +4,16 @@ import { esc, $, toast, render, append } from '../lib.js';
 // Shown at once while the network works, so the guest knows the message arrived (replaced by the real reply).
 const ACK = { en: 'Got it, looking into this now…', de: 'Danke, wir kümmern uns gerade darum…', it: 'Ricevuto, ce ne stiamo occupando…', fr: 'Bien reçu, nous regardons cela…', es: 'Recibido, lo estamos revisando…', pt: 'Recebido, estamos a tratar disso…' };
 let lang = 'en';
+/** Rough guess of the language the guest is typing in (only for the instant acknowledgement). */
+function typedLanguage(text) {
+  const t = ` ${String(text || '').toLowerCase()} `;
+  const score = { de: / (und|ich|nicht|der|die|das|ist|wir|bitte|danke|kann|darf|mein) /g, it: / (il|che|non|una|per|sono|grazie|avete|posso|ciao) /g,
+    fr: / (et|je|nous|vous|est|le|les|pas|merci|bonjour|peut|une) /g, es: / (y|el|los|las|una|está|gracias|hola|puedo|tienen|por) /g,
+    pt: / (não|você|obrigad[oa]|olá|uma|posso|vocês) /g, en: / (the|is|you|we|my|can|please|thanks|hi|a|i|it|do) /g };
+  let best = 'en', top = 0;
+  for (const [l, re] of Object.entries(score)) { const n = (t.match(re) || []).length; if (n > top) { top = n; best = l; } }
+  return best;
+}
 const LANG_HINT = { en: 'Write a message…', de: 'Nachricht schreiben…', it: 'Scrivi un messaggio…', fr: 'Écrire un message…', es: 'Escribe un mensaje…' };
 
 export function chatLayout() {
@@ -92,7 +102,7 @@ export function bindComposer(root, { send, onState }) {
     const btn = $('#ch-send', root);
     btn.disabled = true;
     const log = $('#ch-log', root);
-    append(log, `<div class="bubble guest">${img ? `<img class="bubble-photo" src="${esc(img)}" alt="" />` : ''}${esc(text)}</div><div class="bubble arbio pending">${esc(ACK[lang] || ACK.en)}<div class="typing inline"><span></span><span></span><span></span></div></div>`);
+    append(log, `<div class="bubble guest">${img ? `<img class="bubble-photo" src="${esc(img)}" alt="" />` : ''}${esc(text)}</div><div class="bubble arbio pending">${esc(ACK[typedLanguage(text)] || ACK.en)}<div class="typing inline"><span></span><span></span><span></span></div></div>`);
     log.scrollTop = log.scrollHeight;
     try { onState(await send(text, img)); } catch (x) { toast(x.message); }
     btn.disabled = false;

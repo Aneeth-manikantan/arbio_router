@@ -15,7 +15,8 @@ export const wait = (party, ...actions) => ({ outcome: 'wait', party, actions: a
 export const waitUntil = (party, until, ...actions) => ({ outcome: 'wait', party, until, actions: actions.filter(Boolean) });
 
 /** Reply in the language the guest wrote in (detected by the classifier); fall back to the booking profile. */
-export const messageLanguage = (sig, r) => (sig?.classified?.language && sig.classified.language !== 'other' ? sig.classified.language : r?.guest.preferredLanguage || 'en');
+// The language of the guest's own message; English when they haven't written (e.g. proactive messages).
+export const messageLanguage = (sig, r) => (sig?.classified?.language && sig.classified.language !== 'other' ? sig.classified.language : 'en');
 
 export const day = (iso) => local(iso).slice(0, 10);
 export const nights = (r) => Math.max(1, Math.round((new Date(r.departureDate) - new Date(r.arrivalDate)) / 86400000));
@@ -63,15 +64,18 @@ export function isOpen(availability = '', at) {
  * Deliver a guest message. The engine drafts it from a template; if the LLM is on, the GUEST_REPLY prompt rewrites it
  * in the guest's language using the decision + facts. The message is recorded on the incident (state).
  */
-export async function deliver(c, { text, key, to } = {}) {
+export async function deliver(c, { text, key, to, rid } = {}) {
   const draft = text ? { key: key || 'message', text, at: c.now, status: 'draft' } : c.incident.guestMessages.filter((m) => m.status === 'draft').pop();
   if (!draft) return null;
   if (!c.incident.guestMessages.includes(draft)) c.incident.guestMessages.push(draft);
-  const r = reservationOf(c);
+  const r = rid ? c.world.reservationById.get(rid) : reservationOf(c);
+  if (rid) draft.reservationId = rid;
   if (c.useLlm && r) {
     const template = draft.text;
     try {
-      const sig = lastGuestSignal(c);
+      // Only this recipient's own message counts (never answer guest A's words in a message to guest B).
+      const last = lastGuestSignal(c);
+      const sig = last && last.reservationId === r.resourceId ? last : null;
       const thread = recentChat(c.engine, r.resourceId, c.now);
       if (sig && !thread.some((m) => m.from === 'guest' && m.text === sig.text.slice(0, 300))) thread.push({ at: local(sig.at), from: 'guest', text: sig.text });
       const ts = c.engine.ticketsOf(c.incident);
@@ -84,7 +88,7 @@ export async function deliver(c, { text, key, to } = {}) {
         system: GUEST_REPLY.system,
         schema: GUEST_REPLY.schema,
         user: GUEST_REPLY.user({
-          guest: { firstName: r.guest.firstName, language: messageLanguage(lastGuestSignal(c), r), channel: r.channelName, stay: `${r.arrivalDate}→${r.departureDate}` },
+          guest: { firstName: r.guest.firstName, language: messageLanguage(sig, r), channel: r.channelName, stay: `${r.arrivalDate}→${r.departureDate}` },
           facts: (c.incident.decision?.facts || []).map((f) => f.text).slice(0, 8),
           thread, template, doneList, inProgress, offers,
         }),

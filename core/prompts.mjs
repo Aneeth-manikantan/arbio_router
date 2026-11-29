@@ -180,7 +180,8 @@ How to write:
 - If someone may be in danger, the first sentence tells them to call the emergency number 112.
 
 Finally list, in "promises", every commitment the message makes (a time, an action, an amount). Each must come from DONE,
-MAY OFFER or TEMPLATE.`,
+MAY OFFER or TEMPLATE.
+- Never name contractors, building-management companies or their staff; say "the building management" or "the technician".`,
   user: ({ guest, facts, thread, template, doneList, inProgress, offers }) => `Guest: ${guest.firstName} (language: ${guest.language}), channel ${guest.channel}, stay ${guest.stay}
 DONE:
 ${doneList.map((x) => `- ${x}`).join('\n') || '- nothing yet'}
@@ -234,17 +235,28 @@ You are the first-line support agent for one apartment. Answer the guest's quest
   words ("the bathroom was treated recently and a dehumidifier is in place"), but never list job dates, contractors or the
   repair log. If the guest raises a health concern about a known issue in the flat, be honest, and say a colleague can offer
   an alternative flat if they prefer.
+- Time: compare every dated source with the current time. Work planned for a time window that includes now is still
+  going on until the end of that window — say so and give the end time. Never say something is fixed, back or working
+  again unless a source says it is finished.
+- Never name contractors, building-management companies or their staff; say "the building management" or "the technician".
 - Sources of kind "plan" describe what the team is doing for this guest right now. They override anything that says an item
   is unavailable: if a plan says the team is organising an item, say so — never tell the guest it is not available.
+- First set "about": flat_or_building (anything in or about the flat or building, including borrowing, storing or using
+  equipment, rooms or storage there — even if the guest says "somewhere"), booking_or_money, public_place_outside (shops,
+  pharmacies, doctors, restaurants, transport, events in the area), or other.
 - Web search: if the guest asks for a specific public place or service outside the flat and the material only answers in
   general terms (no named place), set canAnswer=false. Then, and whenever you cannot answer a question about public places or services outside the flat (shops, pharmacies,
   doctors, restaurants, transport, opening hours, events), put a short search query in "webQuery" that includes the city
   and the street or area of the flat from the material. Otherwise leave "webQuery" empty. Never use web search for anything
-  about the flat, the booking, money, access codes or rules.
+  about the flat, the building, the booking, money, access codes or rules. Asking to borrow, store, leave or use something
+  in the flat or the building (equipment, a room, a storage place) is a question for Arbio, not for the web: if the material
+  does not answer it, set canAnswer=false and leave "webQuery" empty, so a colleague can answer.
 - Sources of kind "web" come from a live web search. Use them only for public places and services. Name the place and its
   address or area, say it comes from a web search and that opening hours are best checked before going. Never present web
   results as Arbio's own knowledge, and never use them for anything about the flat.`,
-  user: ({ question, thread = [], guest, sources }) => `${thread.length ? `Earlier in this chat (only to understand what the question refers to, never as a source of facts):
+  user: ({ question, thread = [], guest, sources, now }) => `${now ? `Current time: ${now} (Europe/Berlin).
+
+` : ''}${thread.length ? `Earlier in this chat (only to understand what the question refers to, never as a source of facts):
 ${thread.map((m) => `[${m.at}] ${m.from}: ${m.text}`).join('\n')}
 
 ` : ''}Guest ${guest.firstName} (${guest.language}) asks:
@@ -258,8 +270,9 @@ it (canAnswer=true, cite the web ids). A web answer needs no certainty about the
   schema: {
     type: 'object',
     additionalProperties: false,
-    required: ['canAnswer', 'answer', 'sourceIds', 'outdatedSources', 'missing', 'webQuery'],
+    required: ['about', 'canAnswer', 'answer', 'sourceIds', 'outdatedSources', 'missing', 'webQuery'],
     properties: {
+      about: { type: 'string', enum: ['flat_or_building', 'booking_or_money', 'public_place_outside', 'other'] },
       canAnswer: { type: 'boolean' },
       webQuery: { type: 'string' },
       answer: { type: 'string' },

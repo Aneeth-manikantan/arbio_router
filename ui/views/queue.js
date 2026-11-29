@@ -3,6 +3,8 @@ import { api, esc, $, $$, toast, prioDot, caseIcon, render, append } from '../li
 import { store, route, go } from '../app.js';
 
 const drafts = {};
+let focusId = null; // card opened from a case (highlighted and scrolled to)
+let scrolledTo = null;
 const filt = { priority: '', caseType: '' }; // queue filters: urgency and kind of case
 
 function card(t, s) {
@@ -11,7 +13,7 @@ function card(t, s) {
   const d = drafts[t.id] || {};
   const targets = (node?.edges || []).filter((n) => s.nodes[n]);
   const skillOpts = (n) => (s.nodes[n]?.skillList || []).map((k) => `<option value="${k}" ${d.key === k ? 'selected' : ''}>${k.replace(/_/g, ' ')}</option>`).join('');
-  return `<div class="qcard" data-id="${t.id}">
+  return `<div class="qcard${t.id === focusId ? ' focus' : ''}" data-id="${t.id}">
     <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
       <span class="chip accent">${esc(t.teamName)}</span>${prioDot(t.priority)}<span class="faint" style="font-size:12.5px">${esc(t.priority)}</span>
       <a href="#/cases/${t.incidentId}" class="chip outline" style="margin-left:auto">${caseIcon(inc?.caseType)} ${esc(inc?.label || t.incidentId)}</a>
@@ -21,7 +23,7 @@ function card(t, s) {
     <div class="brief">${esc(t.brief || 'No brief.')}</div>
     ${t.actions?.length ? `<div class="faint" style="font-size:12px">Already done: ${t.actions.map(esc).join(' · ')}</div>` : ''}
     <form class="qform">
-      <div><label class="label">Reply to the guest <span class="faint">(optional)</span></label><textarea class="textarea" name="reply" rows="2" placeholder="Hi Anna, the technician comes today at 16:00…">${esc(d.reply || '')}</textarea></div>
+      <div><label class="label">Reply to the guest <span class="faint">(optional)</span></label><textarea class="textarea" name="reply" rows="2" placeholder="${esc(inc?.guests?.[0] ? `Hi ${inc.guests[0].split(' ')[0]}, …` : 'Write a reply to the guest…')}">${esc(d.reply || '')}</textarea></div>
       <div class="two">
         <div><label class="label">Hand off to</label><select class="select" name="node"><option value="">No handoff</option>${targets.map((n) => `<option value="${n}" ${d.node === n ? 'selected' : ''}>${esc(s.nodes[n].name)}</option>`).join('')}</select></div>
         <div><label class="label">Task</label><select class="select" name="key" ${d.node ? '' : 'disabled'}>${d.node ? skillOpts(d.node) : '<option>pick a team first</option>'}</select></div>
@@ -37,7 +39,11 @@ function card(t, s) {
 export function renderQueue(el) {
   const s = store.state;
   const { arg } = route();
+  // /team/queue/<team> narrows to one team (from the graph); /team/queue/<ticket id> shows the queue and highlights that card.
+  const focus = arg && s.tickets.some((t) => t.id === arg) ? arg : null;
   const team = arg && s.nodes[arg] ? arg : store.team;
+  focusId = focus;
+  const totalAll = s.tickets.filter((t) => t.status === 'needs_human' && (store.team === 'all' || t.team === store.team)).length;
   // Live updates must not re-render under the user's cursor: not while typing in a card, not while a filter is open.
   if ($('.qform :focus', el) || $('#q-prio:focus, #q-kind:focus', el)) return;
   const all = s.tickets.filter((t) => t.status === 'needs_human' && (team === 'all' || t.team === team));
@@ -59,9 +65,9 @@ export function renderQueue(el) {
   tickets.sort((a, b) => order[a.priority] - order[b.priority]);
   render(el, `
     <div style="display:flex;align-items:center;gap:12px;margin-bottom:14px">
-      <h1>Needs a person</h1><span class="chip human">${all.length}</span>
+      <h1>Needs a person</h1><span class="chip human">${all.length}</span>${all.length !== totalAll ? `<span class="faint" style="font-size:12.5px">of ${totalAll}</span>` : ''}
       <span class="muted" style="font-size:13px">${team === 'all' ? 'All teams' : esc(s.teams[team])} · everything else is handled by the network</span>
-      ${arg ? '<a class="btn ghost sm" href="#/queue" style="margin-left:auto">Show all</a>' : ''}
+      ${arg && !focus ? `<a class="btn ghost sm" href="#/queue" style="margin-left:auto">Show all ${totalAll}</a>` : ''}
     </div>
     ${filters}
     ${tickets.length ? `<div class="queue">${tickets.map((t) => card(t, s)).join('')}</div>` : `<div class="card empty"><i class="ti ti-circle-check"></i><h2>${all.length ? 'Nothing matches these filters' : 'Nothing needs a person right now'}</h2><p>${all.length ? 'Change or clear the filters.' : `The network is handling everything${team !== 'all' ? ' for this team' : ''}.`}</p></div>`}`);
@@ -71,6 +77,8 @@ export function renderQueue(el) {
     if ($('#q-clear', el)) $('#q-clear', el).onclick = () => { filt.priority = ''; filt.caseType = ''; renderQueue(el); };
   }
 
+  if (focus && scrolledTo !== focus) { scrolledTo = focus; $('.qcard.focus', el)?.scrollIntoView({ block: 'center' }); }
+  if (!focus) scrolledTo = null;
   for (const c of $$('.qcard', el)) {
     const id = c.dataset.id;
     const f = $('form', c);

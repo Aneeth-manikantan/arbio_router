@@ -86,7 +86,7 @@ export const role = {
     warn_arrival: async (t, c) => {
       const r = c.world.reservationById.get(t.params?.reservationId);
       const issue = (c.incident.decision?.facts || []).find((f) => /building_issue|planned_maintenance|no_heating/.test(f.tags?.join()))?.text || c.incident.caseType.replace(/_/g, ' ');
-      return done(await deliver(c, { key: 'arrival_warning', text: `Hi ${r?.guest.firstName || 'there'}, before you arrive: ${issue} We'll keep you updated.`, to: r?.guest.fullName }));
+      return done(await deliver(c, { key: 'arrival_warning', text: `Hi ${r?.guest.firstName || 'there'}, before you arrive: ${issue} We'll keep you updated.`, to: r?.guest.fullName, rid: r?.resourceId }));
     },
     update_guest_30min: () => done('Scheduled automatic guest updates every 30 minutes until there is a plan'),
 

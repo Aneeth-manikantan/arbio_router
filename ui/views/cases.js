@@ -3,6 +3,7 @@ import { api, esc, $, toast, prioDot, caseChip, scopeChip, caseIcon, render, app
 import { store, route, go } from '../app.js';
 
 let filter = 'all';
+let query = ''; // search by guest name, flat or kind of case
 let detailCache = { id: null, key: null, html: '' };
 
 export function renderCases(el) {
@@ -11,9 +12,11 @@ export function renderCases(el) {
   if (!$('#cs-list', el)) {
     render(el, `<div class="split">
       <div class="card"><div class="card-h"><h2>Cases</h2><span class="faint" id="cs-count" style="font-size:12.5px"></span></div>
+        <div style="padding:0 16px 8px"><input class="input" id="cs-search" placeholder="Search guest, flat or case…" style="height:34px" /></div>
         <div class="filters" id="cs-filters">${['open', 'person', 'proactive', 'closed', 'all'].map((f) => `<button data-f="${f}">${{ open: 'Open', person: 'Needs a person', proactive: 'Caught early', closed: 'Closed', all: 'All' }[f]}</button>`).join('')}</div>
         <div class="list" id="cs-list"></div></div>
       <div class="card" id="cs-detail"></div></div>`);
+    $('#cs-search', el).oninput = (e) => { query = e.target.value.trim().toLowerCase(); renderCases(el); };
     $('#cs-filters', el).onclick = (e) => { if (e.target.dataset.f) { filter = e.target.dataset.f; renderCases(el); } };
     $('#cs-list', el).onclick = (e) => { const r = e.target.closest('.row'); if (r) go(`#/cases/${r.dataset.id}`); };
     $('#cs-detail', el).onclick = partnerReply;
@@ -23,6 +26,7 @@ export function renderCases(el) {
   const list = s.incidents
     .filter((i) => (filter === 'open' ? i.status !== 'closed' : filter === 'closed' ? i.status === 'closed' : filter === 'person' ? i.tickets.human > 0 : filter === 'proactive' ? i.proactive : true))
     .filter((i) => store.team === 'all' || s.tickets.some((t) => t.incidentId === i.id && t.team === store.team))
+    .filter((i) => !query || [i.label, i.id, ...(i.guests || []), ...(i.units || [])].join(' ').toLowerCase().includes(query))
     .sort((a, b) => (a.status === 'closed') - (b.status === 'closed') || order[a.priority] - order[b.priority] || (a.openedAt < b.openedAt ? 1 : -1));
   $('#cs-count', el).textContent = `${list.length} shown`;
   render($('#cs-list', el), list.map((i) => `
@@ -118,12 +122,12 @@ function steps(d) {
 }
 
 function conversation(d) {
-  const ins = d.signals.filter((s) => s.kind === 'guest_message').map((s) => ({ at: s.at, local: s.local, from: 'guest', text: s.text, photo: s.photo }));
-  const outs = d.messages.filter((m) => m.status === 'sent_auto').map((m) => ({ at: m.sentAt || m.at, local: m.local, from: 'arbio', text: m.text, via: m.via }));
+  const ins = d.signals.filter((s) => s.kind === 'guest_message').map((s) => ({ at: s.at, local: s.local, from: 'guest', who: s.from, text: s.text, photo: s.photo }));
+  const outs = d.messages.filter((m) => m.status === 'sent_auto').map((m) => ({ at: m.sentAt || m.at, local: m.local, from: 'arbio', to: m.to, text: m.text, via: m.via }));
   const all = [...ins, ...outs].sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : a.from === 'guest' ? -1 : 1));
   if (!all.length) return '';
   return `<div class="section"><h3><i class="ti ti-messages"></i>Conversation</h3><div class="cd-chat">${all.map((m) => `
-    <div class="cd-b ${m.from}"><div class="cd-bm">${m.from === 'guest' ? esc(d.guests[0] || 'Guest') : `Arbio${m.via?.startsWith('learned') ? ' · learned answer' : m.via === 'llm' ? '' : ''}`} · ${time(m.local)}</div>${esc(m.text)}${m.photo ? photoBlock(m.photo) : ''}</div>`).join('')}</div></div>`;
+    <div class="cd-b ${m.from}"><div class="cd-bm">${m.from === 'guest' ? esc(m.who || 'Guest') : `Arbio${m.to && d.guests.length > 1 ? ` → ${esc(m.to.split(' ')[0])}` : ''}${m.via?.startsWith('learned') ? ' · learned answer' : m.via === 'llm' ? '' : ''}`} · ${time(m.local)}</div>${esc(m.text)}${m.photo ? photoBlock(m.photo) : ''}</div>`).join('')}</div></div>`;
 }
 
 /** A guest photo and what Gemini saw in it (that reading is what the network routed on). */
@@ -158,7 +162,7 @@ function teamWork(d) {
         ${t.status === 'waiting_external' ? `<div class="cd-partner" data-tid="${esc(t.id)}"><div class="faint" style="font-size:12px;margin-bottom:6px">Demo: answer as the ${esc(PARTY[t.waitingParty] || t.waitingParty || 'partner')}</div>
           <div style="display:flex;gap:6px;flex-wrap:wrap"><input class="input" placeholder="e.g. Coming today at 16:00" style="flex:1;min-width:160px;height:34px" />
           <button class="btn sm" data-pr="send">Send</button>${(QUICK[t.waitingParty] || QUICK.default).map((q) => `<button class="btn sm ${q.cls}" data-pr="quick" data-text="${esc(q.text)}">${q.label}</button>`).join('')}</div></div>` : ''}
-        ${t.status === 'needs_human' ? `<div class="cd-why"><b>Why a person:</b> ${esc(t.humanReasonText || t.humanReason || '')}<div>${esc(t.brief || '')}</div><a class="btn sm" href="#/queue/${esc(t.team)}" style="margin-top:8px"><i class="ti ti-arrow-right"></i>Open in the queue</a></div>` : ''}
+        ${t.status === 'needs_human' ? `<div class="cd-why"><b>Why a person:</b> ${esc(t.humanReasonText || t.humanReason || '')}<div>${esc(t.brief || '')}</div><a class="btn sm" href="#/queue/${esc(t.id)}" style="margin-top:8px"><i class="ti ti-arrow-right"></i>Open in the queue</a></div>` : ''}
       </div></div>`; }).join('')}</div>`).join('')}</div>`;
 }
 

@@ -6,6 +6,7 @@ import { structured, llmAvailable } from './llm.mjs';
 import { partners, webSearch } from './partners.mjs';
 
 const lc = (s) => (s || '').toLowerCase();
+const nowText = (at) => (at ? new Date(at).toLocaleString('en-GB', { timeZone: 'Europe/Berlin', weekday: 'short', day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : null);
 
 /** Everything a support agent may use for this flat, newest-wins ordering, each with an id. */
 export function gatherSources(world, facts, unitId, at) {
@@ -31,7 +32,7 @@ export function gatherSources(world, facts, unitId, at) {
   push('checkIn', 'unit', u.checkInSteps.map((s) => `${s.order}. ${s.accessPoint}: ${(s.accessMethods || []).map((m) => m.instructions).join(' / ')}`).join(' '));
   for (const k of world.knowledgeForUnit(unitId).filter((k) => k.aiEligible !== false)) push(k.resourceId, 'knowledge', `${k.latestRevision.title}: ${k.latestRevision.bodyMarkdown}`, k.latestRevision.createdAt.slice(0, 10));
   for (const j of (world.jobsByUnit.get(unitId) || []).filter((j) => j.department === 'maintenance' && j.finishedAt)) push(`job.${j.jobId}`, 'repair', `${j.name}: ${j.notes || ''}`, j.finishedAt.slice(0, 10));
-  for (const f of factsFor(world, facts, { unitId, at })) push(f.id, 'fact', f.text);
+  for (const f of factsFor(world, facts, { unitId, at })) push(f.id, 'fact', `${f.text}${f.validFrom || f.validUntil ? ` (valid ${f.validFrom ? `from ${f.validFrom}` : ''}${f.validUntil ? ` until ${f.validUntil}` : ''})` : ''}`);
   return src;
 }
 
@@ -223,18 +224,19 @@ export async function answerQuestion(world, facts, { unitId, question, guest = {
   const needsWork = plan.filter((p) => p.needsWork).map((p) => p.name);
   if (useLlm) {
     try {
-      const r = await structured({ system: SUPPORT_ANSWER.system, schema: SUPPORT_ANSWER.schema, user: SUPPORT_ANSWER.user({ question, thread, guest: { firstName: guest.firstName || 'there', language: guest.language || 'en' }, sources }) });
+      const r = await structured({ system: SUPPORT_ANSWER.system, schema: SUPPORT_ANSWER.schema, user: SUPPORT_ANSWER.user({ question, thread, now: nowText(at), guest: { firstName: guest.firstName || 'there', language: guest.language || 'en' }, sources }) });
       // A question about the outside world (webQuery set) goes to the web even if the flat's data has a vague answer.
-      if (r.data.canAnswer && !(r.data.webQuery?.trim() && partners.tavily())) return { ...r.data, answer: scrubInternalDates(r.data.answer, sources, guest.language), needsWork, via: 'llm', ms: r.ms };
+      const webOk = r.data.about === 'public_place_outside' && r.data.webQuery?.trim() && partners.tavily();
+      if (r.data.canAnswer && !webOk) return { ...r.data, answer: scrubInternalDates(r.data.answer, sources, guest.language), needsWork, via: 'llm', ms: r.ms };
       if (process.env.DEBUG_SUPPORT) console.log("support:", JSON.stringify(r.data));
       var llmMissing = r.data.missing; // second chance: web search, then deterministic playbooks below
       // Tavily: our data has nothing, but the question is about the outside world → search the web and answer from that.
-      if (r.data.webQuery?.trim() && partners.tavily()) {
+      if (webOk) {
         const web = await webSearch(r.data.webQuery.trim());
         const webSources = web.results.map((x, i) => ({ id: `web.${i + 1}`, kind: 'web', text: `${x.title} — ${x.content} (${x.url})` }));
         if (web.answer) webSources.unshift({ id: 'web.summary', kind: 'web', text: web.answer });
         if (webSources.length) {
-          const r2 = await structured({ system: SUPPORT_ANSWER.system, schema: SUPPORT_ANSWER.schema, user: SUPPORT_ANSWER.user({ question, thread, guest: { firstName: guest.firstName || 'there', language: guest.language || 'en' }, sources: [...sources, ...webSources] }) });
+          const r2 = await structured({ system: SUPPORT_ANSWER.system, schema: SUPPORT_ANSWER.schema, user: SUPPORT_ANSWER.user({ question, thread, now: nowText(at), guest: { firstName: guest.firstName || 'there', language: guest.language || 'en' }, sources: [...sources, ...webSources] }) });
           if (process.env.DEBUG_SUPPORT) console.log("web:", JSON.stringify(webSources).slice(0, 900), "\nsupport2:", JSON.stringify(r2.data));
           const used = web.results.filter((x, i) => r2.data.sourceIds.includes(`web.${i + 1}`)).map((x) => x.url);
           if (r2.data.canAnswer) return { ...r2.data, answer: scrubInternalDates(r2.data.answer, sources, guest.language), needsWork, via: 'web', webQuery: r.data.webQuery.trim(), webUrls: used.length ? used : web.results.slice(0, 2).map((x) => x.url), ms: r.ms + r2.ms + web.ms };

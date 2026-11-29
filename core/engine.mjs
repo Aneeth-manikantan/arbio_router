@@ -136,7 +136,7 @@ export class Engine {
     // Prefer the guest's own conversation-driven case over broadcast/proactive notices they were added to.
     const open = [...this.incidents.filter((i) => i.status !== 'closed')].reverse();
     return open.find((i) => reservationId && i.originReservationId === reservationId && !i.proactive)
-      || open.find((i) => reservationId && i.originReservationId === reservationId)
+      || open.find((i) => reservationId && i.originReservationId === reservationId && !i.proactive)
       || (!reservationId ? open.find((i) => unitId && i.unitIds.includes(unitId) && !i.proactive) : null);
   }
 

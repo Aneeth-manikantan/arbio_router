@@ -122,7 +122,7 @@ function caseDetail(id) {
   const e = app.engine;
   const inc = e.incidents.find((i) => i.id === id);
   if (!inc) return null;
-  const signals = inc.signalIds.map((sid) => e.signals.find((s) => s.id === sid)).filter(Boolean).map((s) => ({ id: s.id, at: s.at, local: local(s.at), kind: s.kind, by: s.by, text: s.shownText ?? s.text, photo: s.photo ? { dataUrl: s.photo.dataUrl, reading: s.photo.reading, note: s.photo.note } : null, classified: s.classified ? { caseType: s.classified.caseType, by: s.classified.by, cues: Object.keys(s.classified.cues || {}).filter((k) => s.classified.cues[k] === true) } : null }));
+  const signals = inc.signalIds.map((sid) => e.signals.find((s) => s.id === sid)).filter(Boolean).map((s) => ({ id: s.id, at: s.at, local: local(s.at), kind: s.kind, by: s.by, text: s.shownText ?? s.text, from: s.kind === 'guest_message' ? guestOf(s.reservationId)?.name || null : null, photo: s.photo ? { dataUrl: s.photo.dataUrl, reading: s.photo.reading, note: s.photo.note } : null, classified: s.classified ? { caseType: s.classified.caseType, by: s.classified.by, cues: Object.keys(s.classified.cues || {}).filter((k) => s.classified.cues[k] === true) } : null }));
   return {
     ...incidentSummary(inc),
     cues: Object.keys(inc.cues).filter((k) => inc.cues[k] === true),
@@ -277,7 +277,12 @@ const server = createServer(async (req, res) => {
     if (p === '/api/team' && req.method === 'POST') { sess.team = body.team || 'all'; return send(res, 200, sess); }
     if (p === '/api/state') { scheduleProactiveCheck(); return send(res, 200, agentState()); }
     if (p.startsWith('/api/case/')) { const d = caseDetail(p.split('/').pop()); return d ? send(res, 200, d) : send(res, 404, { error: 'Unknown case' }); }
-    if (p === '/api/bookings') return send(res, 200, demoGuests());
+    // Guest chat (team): only guests who have actually written in the app since the server started, most recent first.
+    if (p === '/api/bookings') {
+      const seen = new Map();
+      for (const sg of app.engine.signals) if (sg.kind === 'guest_message' && sg.fromApp && sg.reservationId) seen.set(sg.reservationId, sg.at);
+      return send(res, 200, [...seen.entries()].sort((a, b) => (a[1] < b[1] ? 1 : -1)).map(([rid]) => guestOf(rid)).filter(Boolean));
+    }
     if (p.startsWith('/api/guest/')) return send(res, 200, guestState(p.split('/').pop()));
     if (p === '/api/chat' && req.method === 'POST') return send(res, 200, await chat(body.reservationId, body.text, body.image));
     if (p === '/api/reset' && req.method === 'POST') { await run(boot); return send(res, 200, { ok: true }); }

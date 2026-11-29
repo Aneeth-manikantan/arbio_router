@@ -395,3 +395,4 @@ h1 { font-size: 22px; } h2 { font-size: 16px; } h3 { font-size: 14px; }
 .cd-early { margin: 0 0 14px; padding: 12px 14px; border-radius: var(--radius-lg); background: var(--accent-bg); border: 1px solid var(--accent-border); }
 .cd-early-h { font-size: 13px; font-weight: 600; color: var(--accent); display: flex; align-items: center; gap: 6px; margin-bottom: 6px; }
 .cd-early-r { font-size: 13.5px; line-height: 1.5; padding: 4px 0; }
+.qcard.focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-bg), var(--shadow); }
