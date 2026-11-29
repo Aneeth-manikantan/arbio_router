@@ -7,12 +7,12 @@ cd arbio-app
 node server.mjs        # → http://localhost:3000   (add --offline if Bedrock is unreachable)
 ```
 
-- **Wait about 40 seconds** after starting. The live model reads the 10:00 snapshot first.
-- **Test both logins side by side:** a normal browser window for the team, a private window for the guest.
+- **The app starts empty** at Sat 28 Nov 10:00 and the clock runs in real time. Cases appear only from messages guests send.
+- **Test both logins side by side** in one browser, in two tabs:
+  - Team: http://localhost:3000/team
+  - Guest: http://localhost:3000/guest
 - **Replies take 5–15 seconds.**
-- **Restarting** resets the day to Sat 28 Nov 10:00 and signs everyone out.
-
-Pick **Guest** or **Arbio team** with the switch at the top right of the login page.
+- **Restarting** clears all cases and signs everyone out. Lessons the network learned are kept.
 
 ---
 
@@ -97,8 +97,7 @@ The guest gets an immediate reply ("a colleague will get back to you by …") an
 
 | Tab | Do | Expected |
 |---|---|---|
-| **Console** | Set **4×**, press **play** | Graph: black dots are new tickets, blue dots hand-offs, amber boxes need a person. Live feed shows each event and why. |
-| | **Jump to situation → S04** | The cold shower becomes a building incident; Daniel (arriving tonight) is added to it |
+| **Console** | Send guest messages from the other tab and watch | Graph: black dots are new tickets, blue dots hand-offs, amber boxes need a person. Live feed shows each event and why. Metrics count up from 0. |
 | **Cases** | Open any case | Rules that fired and why, work per team, messages to the guest, facts used, timeline |
 | **Human queue** | Open a card | Reason, brief, what was already done |
 | **Guest chat** | Pick a guest, send a message | Same pipeline as the guest login, no window switch |
@@ -127,13 +126,13 @@ The guest gets an immediate reply ("a colleague will get back to you by …") an
 
 ## 3. End-to-end demo (both logins, about 5 minutes)
 
-**Setup:** start `node server.mjs`. Open **two windows** side by side: left = Arbio team (normal window), right = Guest (private window).
+**Setup:** start `node server.mjs`. Open **two tabs** side by side: left = Arbio team (`/team`), right = Guest (`/guest`).
 
 | Step | Window | Do | What the audience sees |
 |---|---|---|---|
-| 1 | Team | Sign in as **Arbio team** (All teams) | The console starts at **0 tasks, 0 cases**, and the day replays by itself |
-| 2 | Team | Set speed **4×**, watch the **Console** for about 1 minute | Early guest messages arrive, dots fly from the Rulebook to the teams, and the metrics climb. At **10:00** the proactive check catches the lock battery, the wrong washing-machine promise, the door-code change and the double booking |
-| 3 | Team | **Jump to situation → S04** | The cold shower becomes a **building incident** (heating-maintenance email), with no technician, and Daniel (arriving tonight) is added to it. Click it in the feed: **Cases** shows the rules and reasons |
+| 1 | Team | Sign in as **Arbio team** (All teams) | The console starts at **0 tasks, 0 cases** |
+| 2 | Guest | Sign in as **Sarah** `HM5XXWHBJE` / `Whitfield`, ask *"The shower is ice cold, radiators too"* | An honest reply: heating work in the building today, no technician needed |
+| 3 | Team | Watch the **Console**, then click the case in the feed | A **building incident** from the heating-maintenance email, no technician sent. **Cases** shows the rules and reasons |
 | 4 | Guest | Sign in as **Laura** `5191412281` / `Bianchi`, ask *"Avete un lettino e un seggiolone?"* | An Italian reply within seconds: cot from storage in the building, high chair being organised |
 | 5 | Team | Watch the **Console** feed | Laura's message is routed: Cleaning brings the cot, Property Management orders the high chair, all automatic |
 | 6 | Guest | Log out, sign in as **Henrik** `DIR-90257` / `Lund`, ask *"Is there a pharmacy nearby that's open on Saturday?"* | "A colleague will get back to you by …": nothing in the data answers it |
@@ -153,7 +152,8 @@ The guest gets an immediate reply ("a colleague will get back to you by …") an
 
 - **Placeholder values:** compensation, limits and wait times are assumptions (see the README).
 - **Only bookings from the data** can sign in.
-- **Partner replies are not simulated in the UI.** Technician, owner and building-management replies only arrive through the replay.
+- **Partner replies are not simulated in the UI.** Technician, owner and building-management tasks stay on "waiting for a partner".
 - **Booking state is from the 10:00 snapshot.** A guest arriving later still counts as "confirmed".
 - **Live replies vary slightly** between runs; routing and guards stay the same.
 - **Lessons taught are kept** across restarts in `learned/learned.json`. Delete it to start fresh.
+- **Cases are kept in memory only:** a server restart clears them.

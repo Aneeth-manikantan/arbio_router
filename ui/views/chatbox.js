@@ -29,8 +29,6 @@ export function renderConversation(root, st, { sending = false, showVia = true }
   log.innerHTML = st.conversation.map((m, i) => `<div class="bubble ${m.from}${i >= prev ? ' new' : ''}">${m.photo ? `<img class="bubble-photo" src="${esc(m.photo)}" alt="Photo from the guest" />` : ''}${esc(m.text)}${m.from === 'arbio' ? `<button class="speak" data-say="${i}" title="Read aloud" aria-label="Read aloud"><i class="ti ti-volume"></i></button>` : ''}<div class="meta">${esc(m.local?.slice(5) || '')}${showVia && m.from === 'arbio' && m.via && !['automation', 'auto_reply', 'staff', 'arbio'].includes(m.via) ? ` · ${esc(String(m.via).replace('learned:', 'learned answer '))}` : ''}</div></div>`).join('') + (sending ? '<div class="typing"><span></span><span></span><span></span></div>' : '');
   if (atBottom || sending) log.scrollTop = log.scrollHeight;
   log.onclick = (e) => { const b = e.target.closest('[data-say]'); if (b) say(st.conversation[+b.dataset.say]?.text, b); };
-  // Voice note sent → read the new reply aloud automatically.
-  if (autoSpeak && st.conversation.length > prev) { const last = [...st.conversation].reverse().find((m) => m.from === 'arbio'); autoSpeak = false; if (last) say(last.text); }
   $('#ch-text', root).placeholder = LANG_HINT[st.guest?.language] || LANG_HINT.en;
   $('#ch-now', root).textContent = '';
   $('#ch-req', root).innerHTML = st.requests.length
@@ -42,7 +40,6 @@ export function bindComposer(root, { send, onState }) {
   const form = $('#ch-form', root);
   const ta = $('#ch-text', root);
   let image = null; // data URL of the photo waiting to be sent
-  let viaVoice = false;
   ta.onkeydown = (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); form.requestSubmit(); } };
 
   // ---- photo (read by Gemini on the server)
@@ -73,7 +70,7 @@ export function bindComposer(root, { send, onState }) {
         const d = await res.json();
         if (!res.ok) throw new Error(d.error || 'Voice failed');
         if (!d.text) { toast("Didn't catch that — try again"); return; }
-        ta.value = d.text; viaVoice = true; form.requestSubmit();
+        ta.value = d.text; form.requestSubmit();
       } catch (x) { toast(x.message); }
       finally { mic.disabled = false; mic.innerHTML = '<i class="ti ti-microphone"></i>'; }
       return;
@@ -88,20 +85,18 @@ export function bindComposer(root, { send, onState }) {
     if (!text && !image) { ta.focus(); return; }
     const img = image;
     ta.value = ''; image = null; showPreview();
-    autoSpeak = viaVoice; viaVoice = false;
     const btn = $('#ch-send', root);
     btn.disabled = true;
     const log = $('#ch-log', root);
     log.insertAdjacentHTML('beforeend', `<div class="bubble guest">${img ? `<img class="bubble-photo" src="${img}" alt="" />` : ''}${esc(text)}</div><div class="typing"><span></span><span></span><span></span></div>`);
     log.scrollTop = log.scrollHeight;
-    try { onState(await send(text, img)); } catch (x) { toast(x.message); autoSpeak = false; }
+    try { onState(await send(text, img)); } catch (x) { toast(x.message); }
     btn.disabled = false;
     ta.focus();
   };
 }
 
 // ---------------------------------------------------------------- helpers
-let autoSpeak = false;
 let playing = null;
 
 /** Read a reply aloud with Gradium (server picks the voice for the text's language). */

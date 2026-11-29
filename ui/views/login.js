@@ -22,6 +22,7 @@ export async function renderLogin(root, onLogin) {
   const guests = await api('demo-guests').catch(() => []);
   root.innerHTML = `
   <div class="lp">
+    <div class="lp-bg" aria-hidden="true"><span class="blob b1"></span><span class="blob b2"></span><span class="blob b3"></span><span class="grid"></span></div>
     <header class="lp-bar">
       <div class="brand"><div class="brand-mark"><i class="ti ti-route"></i></div>Arbio Router</div>
       <div class="spacer"></div>
@@ -33,9 +34,18 @@ export async function renderLogin(root, onLogin) {
     <main class="lp-main">
       <section class="lp-hero">
         <span class="lp-eyebrow"><span class="live"></span>Big Berlin Hack · Arbio track</span>
-        <h1>From guest problem<br/>to fixed.</h1>
+        <h1>Guests ask.<br/><span class="grad">Teams solve it.</span></h1>
         <p class="lp-lead">Every Arbio team is a node. A guest's message is understood, routed and solved across the teams automatically. A person steps in only when it truly needs one.</p>
-        ${heroGraph}
+        <div class="lp-stage">
+          ${heroGraph}
+          <div class="lp-float f1"><span class="who">Guest · 23:48</span>The door code doesn't work, we're outside</div>
+          <div class="lp-float f2"><i class="ti ti-bolt"></i><span><b>Solved in 9 s</b><br/>backup key box sent</span></div>
+        </div>
+        <div class="lp-stats">
+          <div><b>88%</b><span>solved without a person</span></div>
+          <div><b>6</b><span>teams as nodes</span></div>
+          <div><b>5+</b><span>guest languages</span></div>
+        </div>
         <div class="lp-points">
           <div><i class="ti ti-bolt"></i><span>Most requests solved without a person</span></div>
           <div><i class="ti ti-language"></i><span>Replies in the guest's own language</span></div>
